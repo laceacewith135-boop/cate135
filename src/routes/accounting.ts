@@ -2,12 +2,13 @@ import { and, asc, desc, eq, gte, inArray, lt, lte } from 'drizzle-orm';
 import { Router } from 'express';
 import { z } from 'zod';
 import { db } from '../db/index.ts';
-import { accountingPeriodEvents, accountingPeriods, businesses, chartOfAccounts, contacts, expenses, invoices, journalEntries, journalEntryLines, paymentTransactions, users } from '../db/schema.ts';
+import { accountingPeriodEvents, accountingPeriods, businesses, chartOfAccounts, contacts, creditNotes, expenses, invoices, journalEntries, journalEntryLines, paymentTransactions, users } from '../db/schema.ts';
 import { calculateTrialBalance, reverseJournalLines, validateJournalLines } from '../lib/general-ledger.ts';
 import { buildBalanceSheet, buildCashFlowStatement, buildIncomeStatement, type CashFlowJournalLine, type FinancialStatementLine } from '../lib/financial-statements.ts';
 import { getExpensePostingAccounts } from '../lib/expense-posting.ts';
 import { validateManualReceipt } from '../lib/manual-receipts.ts';
 import { calculateReceivableAging, summarizeReceivables } from '../lib/receivables.ts';
+import { validateCreditNote } from '../lib/credit-notes.ts';
 import {
   type AuthRequest,
   requireAuth,
@@ -927,6 +928,111 @@ router.post('/manual-receipts', requireModuleAccess('payments', 'write'), requir
     }
     console.error('Record manual receipt failed:', error);
     res.status(500).json({ error: 'Could not record this receipt. No partial receipt or journal was saved.' });
+  }
+});
+
+const creditNoteSchema = z.object({
+  invoiceId: z.number().int().positive(),
+  creditNoteNumber: z.string().trim().min(2).max(80),
+  reason: z.string().trim().min(5).max(240),
+  amountCents: z.number().int().positive().max(2_000_000_000),
+  currency: z.enum(['KES', 'USD']),
+  creditDate: z.string().regex(/^\\d{4}-\\d{2}-\\d{2}$/),
+});
+
+router.post('/credit-notes', requireModuleAccess('payments', 'write'), requireRole(WRITE_ROLES), async (req: AuthRequest, res) => {
+  const parsed = creditNoteSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Enter an invoice, credit note number, reason, positive amount, currency and date.' });
+    return;
+  }
+  const input = parsed.data;
+  const creditDate = new Date(input.creditDate + 'T12:00:00.000Z');
+  if (creditDate.toISOString().slice(0, 10) !== input.creditDate) {
+    res.status(400).json({ error: 'Enter a valid credit note date.' });
+    return;
+  }
+  const organizationId = req.activeOrg!.id;
+  try {
+    const [invoice] = await db.select().from(invoices).where(and(
+      eq(invoices.id, input.invoiceId), eq(invoices.organizationId, organizationId),
+    )).limit(1);
+    if (!invoice) { res.status(404).json({ error: 'Invoice not found in this workspace.' }); return; }
+    const [invoiceEntry] = await db.select().from(journalEntries).where(and(
+      eq(journalEntries.organizationId, organizationId),
+      eq(journalEntries.sourceType, 'INVOICE'),
+      eq(journalEntries.sourceId, invoice.id),
+    )).limit(1);
+    if (!invoiceEntry) {
+      res.status(409).json({ error: 'Post the original invoice to Accounts Receivable before issuing a credit note.' });
+      return;
+    }
+    const [priorNotes, successfulPayments, paymentEntries, creditEntries] = await Promise.all([
+      db.select().from(creditNotes).where(and(eq(creditNotes.organizationId, organizationId), eq(creditNotes.invoiceId, invoice.id))),
+      db.select().from(paymentTransactions).where(and(eq(paymentTransactions.organizationId, organizationId), eq(paymentTransactions.invoiceId, invoice.id), eq(paymentTransactions.status, 'SUCCESS'))),
+      db.select().from(journalEntries).where(and(eq(journalEntries.organizationId, organizationId), inArray(journalEntries.sourceType, ['PAYSTACK_PAYMENT', 'MANUAL_RECEIPT']),)),
+      db.select().from(journalEntries).where(and(eq(journalEntries.organizationId, organizationId), eq(journalEntries.sourceType, 'CREDIT_NOTE'))),
+    ]);
+    const postedPaymentKeys = new Set(paymentEntries.filter(entry => entry.sourceId !== null).map(entry => entry.sourceType + ':' + entry.sourceId));
+    const paidCents = successfulPayments.reduce((sum, payment) => {
+      const source = payment.provider === 'MANUAL' ? 'MANUAL_RECEIPT' : payment.provider === 'PAYSTACK' ? 'PAYSTACK_PAYMENT' : null;
+      return source && postedPaymentKeys.has(source + ':' + payment.id) && payment.currency === invoice.currency ? sum + payment.amountCents : sum;
+    }, 0);
+    const postedCreditIds = new Set(creditEntries.filter(entry => entry.sourceId !== null).map(entry => entry.sourceId));
+    const alreadyCreditedCents = priorNotes.filter(note => postedCreditIds.has(note.id) && note.currency === invoice.currency).reduce((sum, note) => sum + note.amountCents, 0);
+    const validation = validateCreditNote({
+      amountCents: input.amountCents,
+      invoiceAmountCents: invoice.amountCents,
+      alreadyCreditedCents,
+      paidCents,
+      currency: input.currency,
+      invoiceCurrency: invoice.currency,
+      invoiceStatus: invoice.status,
+    });
+    if (!validation.valid) { res.status(409).json({ error: validation.error }); return; }
+    const [duplicate] = await db.select({ id: creditNotes.id }).from(creditNotes).where(and(
+      eq(creditNotes.organizationId, organizationId), eq(creditNotes.creditNoteNumber, input.creditNoteNumber),
+    )).limit(1);
+    if (duplicate) { res.status(409).json({ error: 'That credit note number already exists in this workspace.' }); return; }
+    await ensureDefaultAccounts(organizationId);
+    const accounts = await db.select().from(chartOfAccounts).where(and(
+      eq(chartOfAccounts.organizationId, organizationId),
+      inArray(chartOfAccounts.code, ['1100', '4000']),
+      eq(chartOfAccounts.isActive, true),
+    ));
+    const receivable = accounts.find(account => account.code === '1100');
+    const revenue = accounts.find(account => account.code === '4000');
+    if (!receivable || !revenue) { res.status(409).json({ error: 'Accounts Receivable or Service Revenue account is unavailable or inactive.' }); return; }
+    const result = await db.transaction(async tx => {
+      const [note] = await tx.insert(creditNotes).values({
+        organizationId, invoiceId: invoice.id, creditNoteNumber: input.creditNoteNumber,
+        reason: input.reason, amountCents: input.amountCents, currency: input.currency,
+        creditDate, createdByUserId: req.authUser!.id,
+      }).onConflictDoNothing().returning();
+      if (!note) throw new Error('CREDIT_NOTE_NUMBER_CONFLICT');
+      const [entry] = await tx.insert(journalEntries).values({
+        organizationId, entryNumber: 'PENDING-' + Date.now() + '-CN-' + note.id,
+        entryDate: creditDate, description: 'Credit note for invoice ' + invoice.invoiceNumber,
+        reference: input.creditNoteNumber, currency: input.currency,
+        sourceType: 'CREDIT_NOTE', sourceId: note.id, createdByUserId: req.authUser!.id,
+      }).onConflictDoNothing().returning();
+      if (!entry) throw new Error('CREDIT_NOTE_JOURNAL_CONFLICT');
+      const entryNumber = 'JE-' + creditDate.getUTCFullYear() + '-' + String(entry.id).padStart(6, '0');
+      const [numbered] = await tx.update(journalEntries).set({ entryNumber }).where(and(
+        eq(journalEntries.id, entry.id), eq(journalEntries.organizationId, organizationId),
+      )).returning();
+      const lines = await tx.insert(journalEntryLines).values([
+        { organizationId, journalEntryId: numbered.id, accountId: revenue.id, description: 'Credit note ' + input.creditNoteNumber, debitCents: input.amountCents, creditCents: 0 },
+        { organizationId, journalEntryId: numbered.id, accountId: receivable.id, description: 'Reduce receivable for invoice ' + invoice.invoiceNumber, debitCents: 0, creditCents: input.amountCents },
+      ]).returning();
+      return { creditNote: note, journalEntry: { ...numbered, lines }, remainingReceivableCents: validation.remainingReceivableCents };
+    });
+    res.status(201).json(result);
+  } catch (error) {
+    if (isClosedAccountingPeriodError(error)) { res.status(409).json({ error: 'The credit note date falls inside a closed accounting period. Reopen the period before posting.' }); return; }
+    if (error instanceof Error && error.message.includes('CREDIT_NOTE_')) { res.status(409).json({ error: 'That credit note could not be posted because its reference or journal already exists.' }); return; }
+    console.error('Post customer credit note failed:', error);
+    res.status(500).json({ error: 'Could not post this credit note. No partial credit note or journal was saved.' });
   }
 });
 
