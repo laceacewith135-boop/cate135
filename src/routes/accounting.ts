@@ -87,7 +87,7 @@ router.use(requireAuth, requireOrganization, requireModuleAccess('payments', 're
 
 const PERIOD_ADMIN_ROLES = ['OWNER', 'AGENCY_OWNER', 'ADMIN', 'AGENCY_ADMIN'] as const;
 const periodActionSchema = z.object({
-  periodStart: z.string().regex(/^\\d{4}-\\d{2}-01$/, 'Choose the first day of a month.'),
+  periodStart: z.string().regex(/^\d{4}-\d{2}-01$/, 'Choose the first day of a month.'),
   reason: z.string().trim().min(5).max(240),
 });
 
@@ -153,7 +153,7 @@ router.post('/periods/close', requireModuleAccess('payments', 'write'), requireR
         eq(accountingPeriods.periodStart, start),
       )).limit(1);
       if (existing?.status === 'CLOSED') return { conflict: true as const, period: existing };
-      let period;
+      let period: typeof existing;
       if (existing) {
         [period] = await tx.update(accountingPeriods).set({
           periodEnd: end, status: 'CLOSED', closedAt: new Date(),
@@ -165,6 +165,7 @@ router.post('/periods/close', requireModuleAccess('payments', 'write'), requireR
           closedAt: new Date(), closedByUserId: req.authUser!.id,
         }).returning();
       }
+      if (!period) throw new Error('ACCOUNTING_PERIOD_CLOSE_WRITE_FAILED');
       await tx.insert(accountingPeriodEvents).values({
         organizationId, accountingPeriodId: period.id, action: 'CLOSED',
         reason: parsed.data.reason, performedByUserId: req.authUser!.id,
