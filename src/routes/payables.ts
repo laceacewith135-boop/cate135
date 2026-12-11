@@ -114,7 +114,7 @@ router.patch('/suppliers/:id', requireModuleAccess('payments', 'write'), require
 router.get('/bills', async (req: AuthRequest, res) => {
   try {
     const organizationId = req.activeOrg!.id;
-    const [bills, payments] = await Promise.all([
+    const [bills, payments, billEntries] = await Promise.all([
       db.select({ bill: vendorBills, supplierName: suppliers.name })
         .from(vendorBills).innerJoin(suppliers, and(
           eq(vendorBills.supplierId, suppliers.id),
@@ -124,13 +124,11 @@ router.get('/bills', async (req: AuthRequest, res) => {
       db.select().from(journalEntries).where(and(eq(journalEntries.organizationId, organizationId), eq(journalEntries.sourceType, 'VENDOR_BILL'))),
     ]);
     const postedByBill = new Map<number, string>();
-    for (const entry of payments.length ? [] : []) void entry;
+    for (const entry of billEntries) if (entry.sourceId !== null) postedByBill.set(entry.sourceId, entry.entryNumber);
     const paidByBill = new Map<number, number>();
     for (const payment of payments) paidByBill.set(payment.billId, (paidByBill.get(payment.billId) ?? 0) + payment.amountCents);
     const today = new Date();
     today.setUTCHours(0, 0, 0, 0);
-    const billEntries = await db.select().from(journalEntries).where(and(eq(journalEntries.organizationId, organizationId), eq(journalEntries.sourceType, 'VENDOR_BILL')));
-    for (const entry of billEntries) if (entry.sourceId !== null) postedByBill.set(entry.sourceId, entry.entryNumber);
     const rows = bills.map(({ bill, supplierName }) => {
       const paidCents = paidByBill.get(bill.id) ?? 0;
       const outstandingCents = Math.max(0, bill.amountCents - paidCents);
