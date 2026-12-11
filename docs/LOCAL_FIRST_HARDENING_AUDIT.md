@@ -316,3 +316,13 @@ The existing application has a broad set of agency modules and is being improved
 - Cash and bank accounts (1000 and 1010) are treated as cash equivalents for this report. Transfers between these two accounts net to zero and are excluded from cash flows.
 - The closing cash calculation is checked against the posted cash/bank ledger balance. Unknown counterpart classifications remain visible as unclassified instead of being hidden.
 - Cash-flow classifications are based on the current chart-of-accounts types and standard account codes; this is a management view and needs review when custom accounts or additional current-asset categories are introduced.
+
+## Controlled invoice and verified payment posting
+
+- Issued invoices can be posted explicitly: debit Accounts Receivable and credit Service Revenue using the invoice's stored currency and issue date. Draft, void, unclassified-currency, or invalid-value invoices are rejected.
+- A manually marked-paid invoice is not treated as cash received. To post a PAID invoice, the sum of its successful, verified Paystack transaction records must exactly equal the invoice total and use the same currency.
+- Successful Paystack transactions can be posted explicitly only when linked to an invoice that has already been posted. Each payment debits the generic Bank account and credits Accounts Receivable, allowing partial payments without recognising revenue twice.
+- The payment route accepts only SUCCESS transactions with provider PAYSTACK; those statuses are set by the existing Paystack verification/webhook flow. Currency mismatches and aggregate overpayments are rejected.
+- Invoice and payment journal entries use source IDs and the unique organization/source index for idempotency. Posted invoices are locked from edits/deletion; invoices with payment transaction history cannot be deleted.
+- The Payments screen shows journal status and exposes explicit posting actions for issued invoices and verified successful Paystack payments.
+- Limitations: payment receipts currently post to a generic Bank account, not a selected bank account or settlement clearing account. Refunds, chargebacks, Paystack fees, manual cash receipts, tax, credit notes, and invoice write-offs still need dedicated workflows. A payment marked successful by Paystack is a verified provider receipt, not proof of bank settlement.
