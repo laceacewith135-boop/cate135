@@ -36,7 +36,8 @@ try {
         Remove-Item -Path $dataDir -Recurse -Force
     }
 
-    Copy-Item -Path $restoredDir -Destination $dataDir -Recurse
+    New-Item -ItemType Directory -Path $dataDir -Force | Out-Null
+    Copy-Item -Path (Join-Path $restoredDir '*') -Destination $dataDir -Recurse -Force
     Write-Host "Database files restored. Start the app and verify your records before deleting any backup." -ForegroundColor Green
 } finally {
     if (Test-Path $tempDir) {
