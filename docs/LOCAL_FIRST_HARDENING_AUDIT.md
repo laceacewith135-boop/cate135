@@ -1,84 +1,104 @@
-# Local-first hardening audit
+# Local-first hardening audit and implementation log
 
 **Repository:** LocalGrowth OS  
-**Audit branch:** `local-first-hardening`  
-**Baseline:** existing `main` snapshot at branch creation  
-**Scope:** static source inspection only. No application runtime, database, Windows machine, Ollama service, or test suite was executed during this audit.
+**Branch:** `local-first-hardening`  
+**Baseline:** `main` at branch creation  
+**Scope:** static source inspection and code changes committed to this branch. Runtime, test suite, PowerShell scripts, Ollama, backup and restore have not yet been executed in a real environment.
 
 ## Executive summary
 
-The repository already contains a broad application surface and should be improved incrementally. The current code does not yet meet the stated requirement of a reliable, free, locally running agency management system. The highest-risk work is not adding more screens; it is protecting customer data, making the database/startup model coherent, and ensuring AI really runs locally.
+The existing application has a broad set of agency modules and is being improved incrementally. Do not replace it wholesale. This branch addresses several high-risk problems in data recovery, default credentials, AI provider routing, local Windows setup, and browser framing.
 
-## Confirmed findings
+## Confirmed issues and branch changes
 
-### P0 — Data-loss risk in database recovery
+### P0 — Persistent database recovery could destroy user data
 
-File: `src/db/index.ts`
+**Files:** `src/db/index.ts`
 
-If the persistent PGlite data directory fails to initialize on the retry path, the current recovery logic recursively deletes the entire `localgrowth_pgdata` directory and creates a fresh database. This can destroy recoverable customer and agency data after a transient lock, filesystem, or corruption error. It then has a memory-only fallback, which is not durable. Startup must never automatically delete the user's database. Recovery should stop safely, preserve the original directory, make a timestamped copy where possible, and provide explicit repair/restore steps.
+**Baseline finding:** If PGlite failed to initialize twice, the previous implementation deleted `localgrowth_pgdata`, recreated it, and could fall back to an in-memory database.
 
-### P0 — Predictable seeded administrator
+**Branch change:** Removed recursive deletion and memory-only fallback. Startup retries the existing data directory without deleting database lock files. If recovery fails, initialization throws and server startup stops; the original data directory is left in place. Schema initialization errors now propagate rather than being swallowed.
 
-File: `src/db/index.ts`
+**Verification still required:** Simulate an invalid/locked data directory and confirm the original files remain unchanged. Test startup and recovery on Windows.
 
-Database initialization inserts a fixed administrator account with a password embedded in source code and creates a demo agency when that email is absent. Remove this production seed. Use a first-run owner setup flow with a one-time setup token or an interactive local bootstrap command; never ship a known password.
+### P0 — Predictable administrator account
 
-### P0 — AI provider does not match its Ollama identity
+**File:** `src/db/index.ts`
 
-File: `src/lib/ollama.ts`
+**Baseline finding:** Startup inserted a known administrator account/password and demo agency.
 
-The default Ollama model and endpoint are Gemini values. The status check treats Gemini/Groq API keys as installed models, and chat requests are routed to Gemini or Groq rather than the local Ollama HTTP API. This makes cloud credentials/network access necessary for the advertised AI path. Implement the actual local Ollama endpoints (`/api/tags`, `/api/chat`) and report local model availability honestly. Keep any cloud provider only as a separately labelled, opt-in integration, disabled by default.
+**Branch change:** Removed the hardcoded seed and password import. New installations create the first owner through the existing registration flow. Existing installations are not migrated or modified by this removal.
 
-### P1 — Database configuration contradiction
+**Verification still required:** Test first registration, subsequent registration behavior, owner role provisioning, and migration of an existing installation that previously used the demo account. Registration is still an application endpoint; decide before public deployment whether open self-registration should be restricted or invitation-only.
 
-Files: `src/db/index.ts`, `src/db/drizzle.config.ts`, `docker-compose.yml`, `README.md`
+### P0 — Ollama label concealed Gemini/Groq routing
 
-Runtime DB access currently instantiates embedded PGlite in a local data directory, while setup documentation and Drizzle Kit configuration expect a Docker PostgreSQL server. The compose file also starts PostgreSQL and Mailpit even though the runtime DB client shown here is PGlite. Choose one supported default architecture and align migrations, scripts, backup/restore, environment variables, and docs. Do not switch engines or migrate user data without a tested migration path.
+**Files:** `src/lib/ollama.ts`, `src/routes/ai.ts`, `src/lib/ai-agent.ts`
 
-### P1 — Unsafe frame embedding policy
+**Baseline finding:** The advertised Ollama service defaulted to Gemini and used Gemini/Groq APIs rather than a local Ollama runtime.
 
-File: `server.ts`
+**Branch change:** Implemented local Ollama model discovery through `/api/tags` and chat through `/api/chat`, including timeout/cancellation handling, response parsing and tool-call parsing. Removed the Gemini provider adapter and cloud fallback from this AI service. The default endpoint is `http://127.0.0.1:11434`; default model is `qwen3:1.7b`. AI screens now show local model status and list models reported by Ollama. If Ollama is unavailable, the standard drafting helper labels its deterministic output as a template rather than an AI response.
 
-The Content Security Policy currently uses `frame-ancestors *`. This allows arbitrary origins to embed the authenticated app. Default to `frame-ancestors 'self'` and document a narrow, explicit allowlist only if a real product requirement needs cross-origin embedding. Validate public website/chat embed use cases separately before changing policy.
+**Tests added/updated:** Local Ollama status, chat request and tool-call parsing tests; model default assertions updated.
 
-### P1 — Example environment contains preset database credentials
+**Verification still required:** Run tests with a real supported Ollama version and verify Qwen3 tool calling. The small model may not reliably support every complex agent task. Tool calling must remain behind the existing authorization and approval checks.
 
-File: `.env.example`
+### P1 — Runtime database and setup documentation disagreed
 
-The example file supplies non-empty database passwords. Replace these with blank placeholders or generated local-only values and ensure setup never silently treats example credentials as production secrets.
+**Files:** `src/db/index.ts`, `src/db/drizzle.config.ts`, `docker-compose.yml`, `setup.ps1`, `start.ps1`, `backup.ps1`, `restore.ps1`, `README.md`
 
-### P2 — Test coverage exists but is not verified
+**Finding:** Runtime uses embedded PGlite, while historical setup and Drizzle Kit configuration refer to a separate PostgreSQL server.
 
-The repository contains tests for AI agents, automation, CSV, email providers, GBP/reputation, Google integrations, multi-account isolation, Ollama/payments, portal/reports, security, validation, and website studio. Their presence is not evidence that they pass. Run the full suite and build in a reproducible environment before and after each relevant change; add focused regression tests for the P0 findings.
+**Branch change:** Windows setup/start now match the PGlite runtime and do not require Docker. Backup/restore scripts now operate on the PGlite data directory, with restore confirmation and a pre-restore safety copy. README now documents the actual runtime architecture and warns not to run PostgreSQL migration commands against PGlite data. Docker Compose and PostgreSQL Drizzle configuration are retained for investigation, not used by the current local startup scripts.
+
+**Verification still required:** Execute setup, start, backup and restore on Windows. Confirm the archive contains the expected directory structure and that a restored database opens with all records intact. PGlite's file-level backup must be taken only after the application is fully stopped.
+
+### P1 — Arbitrary sites could frame the application
+
+**File:** `server.ts`
+
+**Branch change:** Changed the global Content Security Policy from wildcard framing to `frame-ancestors 'self'`.
+
+**Verification still required:** Check public website/chat widget embedding. If third-party iframe embedding is a supported product feature, add a narrowly scoped policy to the public embed route rather than weakening the authenticated application globally.
+
+### P1 — Example environment shipped fixed database passwords
+
+**Files:** `.env.example`, `setup.ps1`
+
+**Branch change:** Removed preset database passwords. Setup now copies the example environment without generating or silently setting unused PostgreSQL credentials. Existing `.env` files are preserved.
+
+### P1 — Local database backups must not be committed
+
+**File:** `.gitignore`
+
+**Branch change:** Added `backups/` to ignored paths alongside the PGlite data directory and environment secrets.
 
 ## Existing strengths to preserve
 
-- Existing React/TypeScript application and Express API.
-- Broad existing module set: CRM, contacts, pipeline, tasks, calendar, campaigns, social, Google integrations, reputation, websites, client portal, payments, reports, AI agent and automation.
-- Drizzle schema and existing multi-organization/RBAC work.
-- Existing test files and PowerShell setup/backup/restore scripts.
+- React/TypeScript frontend and Express API.
+- CRM, contacts, pipeline, tasks, calendar, campaigns, social planning, Google integrations, reputation, websites, client portal, payments, reports, AI employee and automation.
+- Drizzle schema, multi-organization isolation, role-based permissions and approval workflow.
+- Existing tests and PowerShell tooling.
 
-Do not replace these modules wholesale. Audit their real API persistence, authorization, validation, and UI wiring before expanding them.
+## Remaining work and release gates
 
-## Recommended implementation order
+1. Run `npm test`, `npm run lint`, and `npm run build`; resolve every failure.
+2. Test local Ollama status, model selection, chat, tool calls, timeouts, cancellation and unavailable-model behavior.
+3. Test PGlite persistence after restart, failed-open preservation, backup and restore.
+4. Review registration policy, password reset delivery, session lifecycle, CSRF/origin protections, encryption key setup and multi-tenant access boundaries.
+5. Audit all major modules for real persistence, authorization and honest external-integration status; distinguish offline capabilities from internet/credential-dependent integrations.
+6. Test Windows 10 setup and recovery using a clean checkout and a separate copy of an existing data directory.
+7. Review the effect of the frame policy on the public website/chat embeds.
 
-1. **Protect data first:** remove destructive automatic DB recovery; make backups/restores verifiable; add tests that prove a failed DB open never deletes the data directory.
-2. **Secure first-run ownership:** remove hardcoded admin/demo seed from normal startup and implement safe owner bootstrap with a migration path for existing installations.
-3. **Choose and document one local database default:** reconcile PGlite vs PostgreSQL without losing existing installations; test backup/restore against the chosen engine.
-4. **Implement real local Ollama:** local-only default endpoint, model discovery, chat, cancellation/timeouts, accurate status, and no silent cloud fallback. Preserve tool execution only where the selected local model supports it and keep approval gates.
-5. **Harden HTTP security:** CSP/frame policy, session/cookie review, CSRF/origin protections, secrets handling, and multi-tenant authorization regression tests.
-6. **Functional module audit:** verify each module against actual server routes and persisted data; mark third-party integrations as optional and never simulate a successful external action.
-7. **Verification:** run typecheck, build, full test suite, targeted security tests, backup/restore drill, and Windows 10 setup smoke test.
+## Acceptance criteria
 
-## Acceptance criteria for this hardening phase
+- Database recovery never deletes or overwrites existing customer data automatically.
+- Startup does not create a known administrator password.
+- The default AI path calls the local Ollama runtime and does not silently route to Gemini/Groq.
+- Setup, runtime, migrations and backup/restore documentation accurately describe the supported database.
+- Arbitrary third-party sites cannot frame authenticated app pages.
+- All automated tests, build, and Windows smoke tests pass before merging to `main`.
 
-- A failed startup cannot delete or overwrite existing customer data.
-- No known administrator password is present in source or created automatically.
-- The default AI provider makes requests only to the local Ollama service; no Gemini/Groq fallback occurs unless a user explicitly enables a separately labelled cloud integration.
-- Database runtime, migrations, backup, restore, and setup scripts agree on the supported database architecture.
-- Authenticated pages cannot be framed by arbitrary external origins.
-- Automated tests and a documented Windows smoke test pass; unexecuted checks are clearly labelled as unverified.
+## Verification statement
 
-## Limitations
-
-This is a static audit of selected source files and repository structure. It is not a penetration test, full code review, runtime test, or confirmation that every existing feature works. Findings should be validated with reproducible tests before release.
+**No test suite, build, Windows PowerShell script, live Ollama request, or backup/restore drill has been run as part of these GitHub edits.** The changes are committed but not yet release-verified. Static code inspection is not a substitute for runtime testing or a security assessment.
