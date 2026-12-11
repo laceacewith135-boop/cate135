@@ -40,7 +40,7 @@ interface ReportPayload {
     dealsWonInRange: number;
     dealsLostInRange: number;
     winRatePercent: number;
-    financeByCurrency: Array<{ currency: 'USD' | 'KES'; revenueCents: number; expenseCents: number; netCents: number; mrrCents: number }>;
+    financeByCurrency: Array<{ currency: 'USD' | 'KES'; revenueCents: number; expenseCents: number; netCents: number; mrrCents: number; undatedPaidInvoiceCount: number; undatedPaidInvoiceCents: number }>;
     cashFlowByCurrencyMonth: Array<{ month: string; USD: { inflowCents: number; outflowCents: number; netCents: number }; KES: { inflowCents: number; outflowCents: number; netCents: number } }>;
     reconciliationByCurrency: Array<{ currency: 'USD' | 'KES'; importedCount: number; matchedCount: number; unmatchedCount: number; ignoredCount: number; creditCents: number; debitCents: number; unmatchedCreditCents: number; unmatchedDebitCents: number }>;
     expensesByCategory: Array<{ category: string; currency: 'USD' | 'KES'; amountCents: number; count: number }>;
@@ -259,7 +259,7 @@ export function ReportsView({ activeOrg, onNotify }: ReportsViewProps) {
               value={financeBreakdown(report.summary.financeByCurrency, 'revenueCents')}
               icon={<DollarSign className="w-4 h-4 text-emerald-600" />}
               accentTone="success"
-              detail={`Expenses: ${financeBreakdown(report.summary.financeByCurrency, 'expenseCents')} · Net: ${financeBreakdown(report.summary.financeByCurrency, 'netCents')} · ${report.summary.unclassifiedPaidInvoiceCount} legacy paid invoices unclassified`}
+              detail={`Expenses: ${financeBreakdown(report.summary.financeByCurrency, 'expenseCents')} · Net: ${financeBreakdown(report.summary.financeByCurrency, 'netCents')} · ${report.summary.unclassifiedPaidInvoiceCount} paid invoices with unknown currency · ${report.summary.financeByCurrency.reduce((sum,row)=>sum+row.undatedPaidInvoiceCount,0)} paid invoices missing payment dates (excluded)`}
             />
             <KpiMetricCard
               label="Open Pipeline"
