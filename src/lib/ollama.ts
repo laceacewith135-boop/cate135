@@ -1,11 +1,9 @@
 import { lookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
-import { type FunctionDeclaration, GoogleGenAI, type Schema, Type } from '@google/genai';
 import { isPrivateOrReservedIp } from './automation.ts';
 
-export const DEFAULT_GEMINI_MODEL = 'gemini-4-hydrogen';
-export const DEFAULT_OLLAMA_MODEL = DEFAULT_GEMINI_MODEL;
-export const DEFAULT_OLLAMA_BASE_URL = 'https://generativelanguage.googleapis.com';
+export const DEFAULT_OLLAMA_MODEL = 'qwen3:1.7b';
+export const DEFAULT_OLLAMA_BASE_URL = 'http://127.0.0.1:11434';
 
 const MODEL_NAME_REGEX = /^[a-zA-Z0-9._:/-]{1,80}$/;
 const LOCAL_OLLAMA_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '[::1]']);
@@ -20,7 +18,7 @@ export function getConfiguredOllamaModel(): string {
   if (raw && MODEL_NAME_REGEX.test(raw) && !raw.startsWith('zero-token')) {
     return raw;
   }
-  return DEFAULT_GEMINI_MODEL;
+  return DEFAULT_OLLAMA_MODEL;
 }
 
 export function sanitizeOllamaModelName(rawModel?: string | null): string {
@@ -56,7 +54,7 @@ export async function validateOllamaBaseUrl(
 ): Promise<{ ok: true; baseUrl: string } | { ok: false; error: string }> {
   const trimmed = rawUrl.trim().replace(/\/+$/, '');
   if (!trimmed) {
-    return { ok: false, error: 'Cloud AI engine URL is required.' };
+    return { ok: false, error: 'Local Ollama URL is required.' };
   }
 
   if (
@@ -147,28 +145,32 @@ export interface OllamaStatusResult {
   error: string;
 }
 
-export async function checkOllamaStatus(_customBaseUrl?: string): Promise<OllamaStatusResult> {
-  const hasGeminiKey = Boolean(process.env['GEMINI_API_KEY']?.trim());
-  const installedModels = hasGeminiKey
-    ? ['gemini-4-hydrogen', 'gemini-4-neon']
-    : [];
-
-  if (process.env['GROQ_API_KEY']?.trim()) {
-    installedModels.push('groq/llama-3.3-70b-versatile');
+export async function checkOllamaStatus(customBaseUrl?: string): Promise<OllamaStatusResult> {
+  const baseUrl = (customBaseUrl || getConfiguredOllamaBaseUrl()).replace(/\\/+$/, '');
+  const defaultModel = getConfiguredOllamaModel();
+  try {
+    const response = await fetch(`${baseUrl}/api/tags`, { signal: AbortSignal.timeout(3000) });
+    if (!response.ok) {
+      return {
+        reachable: false, baseUrl, defaultModel, installedModels: [], modelReady: false,
+        error: `Ollama returned HTTP ${response.status} while listing local models.`,
+      };
+    }
+    const payload = (await response.json()) as { models?: Array<{ name?: string; model?: string }> };
+    const installedModels = (payload.models || [])
+      .map((entry) => String(entry.name || entry.model || '').trim())
+      .filter(Boolean);
+    const modelReady = installedModels.some((name) => name === defaultModel || name.startsWith(`${defaultModel}:`));
+    return {
+      reachable: true, baseUrl, defaultModel, installedModels, modelReady,
+      error: modelReady ? '' : `Ollama is running, but ${defaultModel} is not installed. Pull the model locally first.`,
+    };
+  } catch (error) {
+    return {
+      reachable: false, baseUrl, defaultModel, installedModels: [], modelReady: false,
+      error: error instanceof Error ? error.message : 'Could not connect to local Ollama.',
+    };
   }
-
-  return {
-    reachable: hasGeminiKey || installedModels.length > 0,
-    baseUrl: hasGeminiKey
-      ? 'Google Gemini AI Platform (gemini-4-hydrogen)'
-      : 'Offline Fallback (Missing GEMINI_API_KEY)',
-    defaultModel: DEFAULT_GEMINI_MODEL,
-    installedModels: installedModels.length > 0 ? installedModels : [DEFAULT_GEMINI_MODEL],
-    modelReady: hasGeminiKey,
-    error: hasGeminiKey
-      ? ''
-      : 'GEMINI_API_KEY is not configured in environment secrets.',
-  };
 }
 
 export interface OllamaChatMessage {
@@ -434,217 +436,94 @@ export async function chatWithOllama(params: {
 }): Promise<OllamaChatResult> {
   const startedAt = Date.now();
   const model = sanitizeOllamaModelName(params.model);
+  const baseUrl = (params.baseUrl || getConfiguredOllamaBaseUrl()).replace(/\\/+$/, '');
 
   if (params.signal?.aborted) {
-    return {
-      ok: false,
-      baseUrl: DEFAULT_OLLAMA_BASE_URL,
-      model,
-      error: 'Cancelled before execution.',
-      aborted: true,
-      durationMs: Date.now() - startedAt,
-    };
+    return { ok: false, baseUrl, model, error: 'Cancelled before execution.', aborted: true, durationMs: Date.now() - startedAt };
   }
 
-  const isGroqModel =
-    model.includes('llama') ||
-    model.includes('mixtral') ||
-    model.includes('gemma2') ||
-    model.startsWith('groq/');
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(new Error('Local Ollama request timed out.')), params.timeoutMs ?? 120_000);
+  const onAbort = () => controller.abort(params.signal?.reason);
+  params.signal?.addEventListener('abort', onAbort, { once: true });
 
   try {
-    if (isGroqModel && process.env['GROQ_API_KEY']?.trim()) {
-      const groqKey = process.env['GROQ_API_KEY'].trim();
-      const resolvedGroqModel = model.startsWith('groq/')
-        ? model.replace('groq/', '')
-        : model;
-
-      const groqRes = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${groqKey}`,
-        },
-        signal: params.signal,
-        body: JSON.stringify({
-          model: resolvedGroqModel,
-          messages: params.messages.map((m) => ({ role: m.role, content: m.content })),
-          temperature: params.temperature ?? 0.3,
-        }),
-      });
-
-      if (!groqRes.ok) {
-        const errText = await groqRes.text();
-        throw new Error(`Groq API error (${groqRes.status}): ${errText}`);
-      }
-
-      const groqJson = (await groqRes.json()) as {
-        choices?: Array<{ message?: { content?: string } }>;
-      };
-      const answer = groqJson.choices?.[0]?.message?.content || 'Groq AI response generated.';
-      return {
-        ok: true,
-        baseUrl: 'https://api.groq.com/openai/v1 (Groq Cloud)',
-        model: resolvedGroqModel,
-        answer,
-        reasoning: '',
-        toolCalls: [],
-        supportsTools: false,
-        durationMs: Date.now() - startedAt,
-      };
-    }
-
-    const ai = createGeminiAiClient();
-    if (!ai) {
-      return {
-        ok: false,
-        baseUrl: DEFAULT_OLLAMA_BASE_URL,
+    const response = await fetch(`${baseUrl}/api/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal: controller.signal,
+      body: JSON.stringify({
         model,
-        error: 'GEMINI_API_KEY is not configured in environment secrets.',
-        durationMs: Date.now() - startedAt,
+        messages: params.messages.map((message) => ({
+          role: message.role,
+          content: message.content,
+          ...(message.tool_calls ? { tool_calls: message.tool_calls } : {}),
+        })),
+        ...(params.tools?.length ? { tools: params.tools } : {}),
+        stream: false,
+        options: { temperature: params.temperature ?? 0.3 },
+      }),
+    });
+
+    if (!response.ok) {
+      const detail = (await response.text()).slice(0, 500);
+      throw new Error(`Local Ollama returned HTTP ${response.status}: ${detail}`);
+    }
+
+    const payload = (await response.json()) as {
+      model?: string;
+      message?: {
+        content?: string;
+        thinking?: string;
+        tool_calls?: Array<{ function?: { name?: string; arguments?: Record<string, unknown> | string } }>;
       };
-    }
+    };
+    const message = payload.message;
+    if (!message) throw new Error('Local Ollama returned an empty chat response.');
 
-    const resolvedGeminiModel = isGeminiModelName(model) ? model : DEFAULT_GEMINI_MODEL;
-    const systemMsg = params.messages.find((m) => m.role === 'system')?.content || '';
-
-    const contents = params.messages
-      .filter((m) => m.role === 'user' || m.role === 'assistant')
-      .map((m) => ({
-        role: m.role === 'assistant' ? ('model' as const) : ('user' as const),
-        parts: [{ text: m.content || ' ' }],
-      }));
-
-    const functionDeclarations =
-      params.tools && params.tools.length > 0
-        ? params.tools.map(ollamaToolToGeminiFunctionDeclaration)
-        : undefined;
-
-    const config: Record<string, unknown> = {};
-    if (systemMsg) config['systemInstruction'] = systemMsg;
-    if (functionDeclarations && functionDeclarations.length > 0) {
-      config['tools'] = [{ functionDeclarations }];
-    }
-    // IMPORTANT: Never pass temperature/topP/topK/candidateCount on gemini-4-* models
-    if (!resolvedGeminiModel.startsWith('gemini-4') && params.temperature !== undefined) {
-      config['temperature'] = params.temperature;
-    }
-
-    let res: any;
-    let actualGeminiModel = resolvedGeminiModel;
-    try {
-      res = await ai.models.generateContent({
-        model: resolvedGeminiModel,
-        contents: contents.length > 0 ? contents : [{ role: 'user', parts: [{ text: 'Hello' }] }],
-        config,
-      });
-    } catch (primaryErr: unknown) {
-      // Auto-fallback when primary model experiences 503 high demand or quota limits
-      const fallbackList = ['gemini-3.5-flash-lite', 'gemini-4-hydrogen'].filter(
-        (m) => m !== resolvedGeminiModel,
-      );
-      let recovered = false;
-      for (const fallbackModel of fallbackList) {
-        try {
-          const fallbackConfig = { ...config };
-          if (fallbackModel.startsWith('gemini-4')) {
-            delete fallbackConfig['temperature'];
-          } else if (params.temperature !== undefined) {
-            fallbackConfig['temperature'] = params.temperature;
+    const parsed = stripThinkBlocks(message.content || '');
+    const toolCalls = (message.tool_calls || [])
+      .filter((call) => Boolean(call.function?.name))
+      .map((call) => {
+        const rawArgs = call.function?.arguments;
+        let args: Record<string, unknown> = {};
+        if (typeof rawArgs === 'string') {
+          try {
+            const value: unknown = JSON.parse(rawArgs);
+            if (value && typeof value === 'object' && !Array.isArray(value)) args = value as Record<string, unknown>;
+          } catch {
+            args = {};
           }
-          res = await ai.models.generateContent({
-            model: fallbackModel,
-            contents: contents.length > 0 ? contents : [{ role: 'user', parts: [{ text: 'Hello' }] }],
-            config: fallbackConfig,
-          });
-          actualGeminiModel = fallbackModel;
-          recovered = true;
-          break;
-        } catch {
-          // try next fallback
+        } else if (rawArgs && typeof rawArgs === 'object' && !Array.isArray(rawArgs)) {
+          args = rawArgs as Record<string, unknown>;
         }
-      }
-      if (!recovered) {
-        throw primaryErr;
-      }
-    }
-
-    const rawCalls = Array.isArray(res.functionCalls) ? res.functionCalls : [];
-    const toolCalls = rawCalls
-      .filter((fc: any): fc is { name: string; args?: Record<string, unknown> } => Boolean(fc?.name))
-      .map((fc: any) => ({
-        name: fc.name,
-        arguments:
-          fc.args && typeof fc.args === 'object' && !Array.isArray(fc.args)
-            ? (fc.args as Record<string, unknown>)
-            : {},
-      }));
-
-    const answer = res.text || (toolCalls.length > 0 ? '' : 'Gemini response completed.');
+        return { name: String(call.function?.name), arguments: args };
+      });
 
     return {
       ok: true,
-      baseUrl: 'https://generativelanguage.googleapis.com (Google Gemini)',
-      model: actualGeminiModel,
-      answer,
-      reasoning: '',
+      baseUrl,
+      model: payload.model || model,
+      answer: parsed.answer,
+      reasoning: [parsed.reasoning, message.thinking || ''].filter(Boolean).join('\\n\\n'),
       toolCalls,
-      supportsTools: Boolean(functionDeclarations?.length),
+      supportsTools: Boolean(params.tools?.length),
       durationMs: Date.now() - startedAt,
     };
-  } catch (err: unknown) {
-    const aborted =
-      params.signal?.aborted ||
-      (err instanceof Error && (err.name === 'AbortError' || err.message.toLowerCase().includes('aborted')));
-    
-    const errMessage = err instanceof Error ? err.message : String(err);
-
-    if (!aborted && process.env['GROQ_API_KEY']?.trim()) {
-      try {
-        const groqKey = process.env['GROQ_API_KEY'].trim();
-        const groqRes = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${groqKey}`,
-          },
-          signal: params.signal,
-          body: JSON.stringify({
-            model: 'llama-3.3-70b-versatile',
-            messages: params.messages.map((m) => ({ role: m.role, content: m.content })),
-            temperature: params.temperature ?? 0.3,
-          }),
-        });
-
-        if (groqRes.ok) {
-          const groqJson = (await groqRes.json()) as {
-            choices?: Array<{ message?: { content?: string } }>;
-          };
-          const answer = groqJson.choices?.[0]?.message?.content || 'Groq fallback response generated.';
-          return {
-            ok: true,
-            baseUrl: 'https://api.groq.com/openai/v1 (Groq Automatic Fallback)',
-            model: 'llama-3.3-70b-versatile',
-            answer,
-            reasoning: `[Gemini limit/error reached: ${errMessage}. Automatically fell back to Groq Llama 3.3 70B].`,
-            toolCalls: [],
-            supportsTools: false,
-            durationMs: Date.now() - startedAt,
-          };
-        }
-      } catch {
-        // Groq fallback failed too
-      }
-    }
-
+  } catch (error) {
+    const aborted = controller.signal.aborted || params.signal?.aborted ||
+      (error instanceof Error && error.name === 'AbortError');
     return {
       ok: false,
-      baseUrl: DEFAULT_OLLAMA_BASE_URL,
+      baseUrl,
       model,
-      error: errMessage,
+      error: aborted ? 'Local Ollama request was cancelled or timed out.' : (error instanceof Error ? error.message : String(error)),
       aborted,
       durationMs: Date.now() - startedAt,
     };
+  } finally {
+    clearTimeout(timeout);
+    params.signal?.removeEventListener('abort', onAbort);
   }
 }
 
@@ -682,7 +561,7 @@ export async function generateWithOllama(params: {
     return {
       ok: true,
       baseUrl: DEFAULT_OLLAMA_BASE_URL,
-      model: `${model} (offline-fallback)`,
+      model: `${model} (offline-template)`,
       answer: generateDeterministicDraft(params.systemPrompt, params.userPrompt),
       reasoning: '',
       durationMs: Date.now() - startedAt,
