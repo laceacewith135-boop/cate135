@@ -272,6 +272,58 @@ export async function initDbSchema(): Promise<void> {
         FOR EACH ROW EXECUTE FUNCTION prevent_journal_entry_in_closed_period();
     `);
 
+    // Supplier records and accounts-payable bills. Existing records are never inferred or backfilled.
+    await client.query(`
+      CREATE TABLE IF NOT EXISTS suppliers (
+        id SERIAL PRIMARY KEY,
+        organization_id INTEGER NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+        name TEXT NOT NULL,
+        contact_name TEXT NOT NULL DEFAULT '',
+        email TEXT NOT NULL DEFAULT '',
+        phone TEXT NOT NULL DEFAULT '',
+        tax_number TEXT NOT NULL DEFAULT '',
+        address TEXT NOT NULL DEFAULT '',
+        notes TEXT NOT NULL DEFAULT '',
+        is_active BOOLEAN NOT NULL DEFAULT TRUE,
+        created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMP NOT NULL DEFAULT NOW(),
+        UNIQUE (organization_id, name)
+      );
+      CREATE TABLE IF NOT EXISTS vendor_bills (
+        id SERIAL PRIMARY KEY,
+        organization_id INTEGER NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+        supplier_id INTEGER NOT NULL REFERENCES suppliers(id) ON DELETE RESTRICT,
+        bill_number TEXT NOT NULL,
+        description TEXT NOT NULL,
+        amount_cents INTEGER NOT NULL CHECK (amount_cents > 0),
+        currency TEXT NOT NULL CHECK (currency IN ('USD', 'KES')),
+        bill_date TIMESTAMP NOT NULL,
+        due_at TIMESTAMP NOT NULL,
+        status TEXT NOT NULL DEFAULT 'UNPAID' CHECK (status IN ('UNPAID', 'PARTIALLY_PAID', 'PAID', 'VOID')),
+        notes TEXT NOT NULL DEFAULT '',
+        created_by_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+        created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMP NOT NULL DEFAULT NOW(),
+        UNIQUE (organization_id, supplier_id, bill_number)
+      );
+      CREATE INDEX IF NOT EXISTS idx_vendor_bills_org_due ON vendor_bills (organization_id, due_at, status);
+      CREATE TABLE IF NOT EXISTS vendor_bill_payments (
+        id SERIAL PRIMARY KEY,
+        organization_id INTEGER NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+        bill_id INTEGER NOT NULL REFERENCES vendor_bills(id) ON DELETE RESTRICT,
+        reference TEXT NOT NULL,
+        amount_cents INTEGER NOT NULL CHECK (amount_cents > 0),
+        currency TEXT NOT NULL CHECK (currency IN ('USD', 'KES')),
+        payment_method TEXT NOT NULL CHECK (payment_method IN ('CASH', 'BANK_TRANSFER', 'CARD', 'MOBILE_MONEY')),
+        paid_at TIMESTAMP NOT NULL,
+        notes TEXT NOT NULL DEFAULT '',
+        created_by_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+        created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+        UNIQUE (organization_id, reference)
+      );
+      CREATE INDEX IF NOT EXISTS idx_vendor_bill_payments_org_bill ON vendor_bill_payments (organization_id, bill_id, paid_at);
+    `);
+
     // Align persisted defaults with the supported local-first Ollama model.
     // This also upgrades existing databases whose original defaults referenced Gemini.
     await client.query(`
