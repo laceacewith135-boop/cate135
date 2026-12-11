@@ -262,3 +262,15 @@ The existing application has a broad set of agency modules and is being improved
 - Matching does not automatically mark invoices paid, create expenses, or post journal entries. A paid invoice must already be marked PAID; a successful payment must already exist; an expense must already be recorded.
 - Opening balances, statement closing balances, reconciliation periods/locking, bank fees, transfers between own accounts, split/partial payments, and formal reconciliation certificates are not yet implemented.
 - Automated tests were added for CSV parsing, M-PESA-style credit/debit columns, duplicate-looking transactions, currency/amount/direction checks, and matching eligibility. GitHub Actions still needs to complete before these are verified as passing.
+
+
+### Period-based finance reporting and Excel export
+
+- Added monthly recorded cash movement by month and currency using paid invoices (paid date, with creation date as a legacy fallback) less recorded expenses (expense date). USD and KES are never combined.
+- Added expense totals grouped by category and currency, including transaction counts.
+- Added imported bank statement summaries by currency: credits, debits, matched/unmatched/ignored line counts, and unmatched deposit/withdrawal values.
+- Reports screen now displays monthly movement, expense category totals, and bank reconciliation status for the selected 7/30/90/365-day window.
+- Added a downloadable Excel-compatible SpreadsheetML workbook (.xls) with Summary, Cash Movement, Expense Categories, and Reconciliation sheets. CSV export also includes the new details.
+- Added pure helper tests for monthly cash movement, date-window filtering, expense category totals, currency separation, and bank reconciliation status.
+
+**Accounting interpretation:** The monthly movement is an operational cash proxy derived from paid invoices and recorded expenses. It is not a bank-derived statement of cash flows, accrual-basis profit and loss, trial balance, or statutory financial statement. The bank reconciliation sheet summarizes imported statement lines and does not imply that all bank transactions have been matched. Legacy invoices with unknown currency remain separately disclosed and are excluded from USD/KES totals. CRM pipeline values remain in a separate, unspecified currency because the existing deal schema has no currency field. Recurring invoice totals are not normalized for billing frequency.
