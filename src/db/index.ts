@@ -217,7 +217,7 @@ export async function initDbSchema(): Promise<void> {
       ALTER TABLE bank_statement_transactions ADD CONSTRAINT bank_statement_transactions_match_type_check CHECK (match_type IN ('UNMATCHED', 'PAYMENT', 'INVOICE', 'EXPENSE', 'SUPPLIER_PAYMENT', 'CUSTOMER_REFUND', 'IGNORED'));
       CREATE INDEX IF NOT EXISTS idx_bank_statement_org_date ON bank_statement_transactions (organization_id, transaction_date DESC);
       CREATE INDEX IF NOT EXISTS idx_bank_statement_account_match ON bank_statement_transactions (bank_account_id, match_type);
-      CREATE UNIQUE INDEX IF NOT EXISTS idx_bank_statement_unique_ledger_match_v2 ON bank_statement_transactions (organization_id, match_type, matched_record_id) WHERE match_type IN ('PAYMENT', 'INVOICE', 'EXPENSE', 'SUPPLIER_PAYMENT', 'CUSTOMER_REFUND') AND matched_record_id IS NOT NULL;
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_bank_statement_unique_ledger_match_v3 ON bank_statement_transactions (organization_id, match_type, matched_record_id) WHERE match_type IN ('PAYMENT', 'INVOICE', 'EXPENSE', 'SUPPLIER_PAYMENT', 'CUSTOMER_REFUND') AND matched_record_id IS NOT NULL;
     `);
 
     // Organization-scoped double-entry general ledger. Posted journal lines are
