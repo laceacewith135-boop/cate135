@@ -718,7 +718,7 @@ router.post(
       await db.insert(notifications).values({
         organizationId: orgId,
         title: `Invoice ${created.invoiceNumber} created`,
-        body: `${created.title} ($${(created.amountCents / 100).toFixed(2)})`,
+        body: `${created.title} (${created.currency} ${(created.amountCents / 100).toFixed(2)})`,
         category: 'billing',
       });
 
