@@ -130,7 +130,7 @@ export function PaymentsView({ activeOrg, activeRole, onNotify }: PaymentsViewPr
   const [expenseFormOpen, setExpenseFormOpen] = useState(false);
   const [expenseSaving, setExpenseSaving] = useState(false);
   const [expenseForm, setExpenseForm] = useState({
-    description: '', category: 'OTHER', amount: '', currency: 'KES' as 'USD' | 'KES',
+    description: '', category: 'OTHER', amount: '', currency: '' as '' | 'USD' | 'KES',
     expenseDate: new Date().toISOString().slice(0, 10), paymentMethod: 'BANK_TRANSFER',
     vendor: '', reference: '', notes: '',
   });
@@ -259,6 +259,10 @@ export function PaymentsView({ activeOrg, activeRole, onNotify }: PaymentsViewPr
   async function handleCreateInvoice(e: FormEvent) {
     e.preventDefault();
     const amountCents = Math.round(Number(invForm.amountDollars) * 100);
+    if (!invForm.currency) {
+      onNotify('Choose the invoice currency before saving.', 'error');
+      return;
+    }
     if (!Number.isFinite(amountCents) || amountCents < 100) {
       onNotify('Enter an invoice amount of at least $1.00.', 'error');
       return;
@@ -286,7 +290,7 @@ export function PaymentsView({ activeOrg, activeRole, onNotify }: PaymentsViewPr
         packageId: '',
         title: '',
         amountDollars: '497.00',
-        currency: 'KES',
+        currency: '',
         isRecurring: true,
         status: 'SENT',
         dueDate: '',
@@ -821,7 +825,7 @@ export function PaymentsView({ activeOrg, activeRole, onNotify }: PaymentsViewPr
             <div className="p-5 space-y-4 text-xs">
               <div>
                 <div className="font-semibold text-slate-900">{paystackCurrencyModal.title}</div>
-                <div className="text-slate-500 mt-0.5">Amount: {formatCurrency(paystackCurrencyModal.amountCents)}</div>
+                <div className="text-slate-500 mt-0.5">Amount: {formatCurrency(paystackCurrencyModal.amountCents, paystackCurrencyModal.currency)}</div>
               </div>
 
               <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
@@ -1074,8 +1078,8 @@ export function PaymentsView({ activeOrg, activeRole, onNotify }: PaymentsViewPr
                 </div>
                 <div>
                   <label className="block text-xs font-medium text-slate-700 mb-1">Currency</label>
-                  <select value={invForm.currency} onChange={(e) => setInvForm({ ...invForm, currency: e.target.value as 'USD' | 'KES' })} className="w-full h-9 px-3 rounded-lg border border-slate-300 text-xs text-slate-800">
-                    <option value="KES">KES — Kenyan Shilling</option><option value="USD">USD — US Dollar</option>
+                  <select required value={invForm.currency} onChange={(e) => setInvForm({ ...invForm, currency: e.target.value as '' | 'USD' | 'KES' })} className="w-full h-9 px-3 rounded-lg border border-slate-300 text-xs text-slate-800">
+                    <option value="">Choose currency</option><option value="KES">KES — Kenyan Shilling</option><option value="USD">USD — US Dollar</option>
                   </select>
                 </div>
                 <div>
