@@ -350,3 +350,16 @@ The existing application has a broad set of agency modules and is being improved
 - Automated validation tests cover positive integer-cent amounts, currency matching, issued-invoice eligibility, over-crediting, and receivable balance calculations.
 
 **Important limits / verification still required:** This first slice uses the standard Service Revenue account rather than preserving the exact revenue/tax allocation of a source invoice. Tax, discounts, line-level credits, and credit-note PDF/email delivery are not implemented. A credit note against an already-paid invoice creates a customer credit balance; cash refunds are not yet supported. Concurrent credit-note submissions against the same invoice still need transaction-level serialization. No local runtime, database migration, typecheck, build, or test suite has been executed in this environment; GitHub Actions must confirm these changes before they are treated as verified.
+
+
+## Customer refunds and invoice-level serialization — implementation slice
+
+- Added a separate `customer_refunds` record with workspace-scoped unique refund numbering, a link to the original invoice and posted credit note, reason, amount, currency, method, date, and optional external reference.
+- Added an authorized refund endpoint and a Receivables customer-statement action. This records a refund that has actually been paid; it does **not** initiate a Paystack or bank-provider refund request.
+- Refund validation requires a posted credit note and a matching supported currency. The amount cannot exceed the remaining value of that credit note, the customer's verified posted receipts, or the customer's total posted credits after earlier refunds.
+- Refund posting debits Accounts Receivable to settle the credit balance created by the credit note, and credits Cash on Hand or Bank according to the recorded refund method. It does not debit revenue a second time.
+- Customer statements show refunds as informational cash-return lines; they do not change the Accounts Receivable running balance a second time.
+- Credit-note issuance, manual receipts, and customer refunds now lock the same invoice row before rechecking balances inside their database transaction. This serializes those three local workflows for a given invoice.
+- Added unit tests for partial refunds, over-refunds, received-funds limits, currency/method checks, and unsafe cent amounts.
+
+**Remaining limits / verification:** External provider refunds are not automated, and refunds received outside the system must be recorded manually. Paystack callback/webhook transaction updates are still provider-controlled flows and are not part of the invoice-row lock added to the three local workflows. No local database migration, runtime test, typecheck, build, or complete test suite has been executed here; GitHub Actions must verify the branch before release. Credit-note revenue/tax allocation and refund evidence attachments remain future work.
