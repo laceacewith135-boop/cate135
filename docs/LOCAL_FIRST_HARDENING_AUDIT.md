@@ -197,3 +197,19 @@ The existing application has a broad set of agency modules and is being improved
 **Release/product implication:** Do not use the payment gateway for live collection until invoice currency is explicit and checkout currency is constrained to the invoice's stored currency.
 
 **Next implementation phase:** Add a currency code to invoices with a safe migration default for existing records, expose it in create/update/read flows, and remove the independent checkout currency choice or validate it against the invoice. Test USD and KES invoices separately in Paystack test mode.
+
+
+### Finance implementation — expense ledger API (initial backend phase)
+
+**Files:** `src/db/schema.ts`, `src/db/index.ts`, `src/routes/expenses.ts`, `server.ts`
+
+**Implemented on the development branch:**
+- Added an `expenses` table with organization ownership, positive integer minor-unit amount, explicit USD/KES currency, expense date, category, payment method, vendor, reference, notes and creator.
+- Added an idempotent startup migration and organization/date index for existing PGlite databases.
+- Added authenticated, workspace-scoped expense list, create, update and delete endpoints under `/api/expenses`.
+- Write operations require payment-module write permission and an administrative/manager role. Every read/update/delete is constrained by the active organization.
+- Expense currency is explicit; reports must group amounts by currency and must never add USD and KES together.
+
+**Not complete:** This is the backend foundation only. No expense-management screen has been connected yet. No P&L/cash-flow statement is claimed. Existing invoices still lack a currency column, so payment currency must be fixed separately before mixed-currency financial statements can be trusted.
+
+**Verification required:** TypeScript/lint/build, fresh and existing PGlite migration, CRUD API tests, cross-organization ID access tests, and UI integration.
