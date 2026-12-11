@@ -2,7 +2,7 @@ import { and, desc, eq, ne } from 'drizzle-orm';
 import { Router } from 'express';
 import { z } from 'zod';
 import { db } from '../db/index.ts';
-import { bankAccounts, bankStatementTransactions, chartOfAccounts, expenses, invoices, journalEntries, journalEntryLines, paymentTransactions } from '../db/schema.ts';
+import { bankAccounts, bankStatementTransactions, chartOfAccounts, expenses, journalEntries, journalEntryLines, paymentTransactions } from '../db/schema.ts';
 import {
   type AuthRequest,
   requireAuth,
