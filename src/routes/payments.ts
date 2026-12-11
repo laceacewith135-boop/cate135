@@ -79,7 +79,7 @@ const paystackSettingsSchema = z.object({
 
 const paystackInitializeSchema = z.object({
   invoiceId: z.number().int().positive(),
-  currency: z.enum(['USD', 'KES']).default('USD'),
+  currency: z.enum(['USD', 'KES']),
 });
 
 function buildInvoiceNumber(): string {
