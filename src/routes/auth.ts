@@ -1,4 +1,4 @@
-import { and, eq, gt, isNull } from 'drizzle-orm';
+import { and, count, eq, gt, isNull } from 'drizzle-orm';
 import { Router } from 'express';
 import { z } from 'zod';
 import { db } from '../db/index.ts';
@@ -29,6 +29,9 @@ import {
 } from '../middleware/auth.ts';
 
 const router = Router();
+
+// Prevent concurrent first-owner bootstrap attempts in this single-process local runtime.
+let registrationInProgress = false;
 
 const SESSION_DURATION_MS = 24 * 60 * 60 * 1000; // 24 hours
 
@@ -98,7 +101,21 @@ router.post('/register', async (req, res) => {
 
   const normalizedEmail = parsed.data.email.toLowerCase();
 
+  if (registrationInProgress) {
+    res.status(409).json({ error: 'Initial workspace setup is already in progress. Please try again shortly.' });
+    return;
+  }
+  registrationInProgress = true;
+
   try {
+    const [userCount] = await db.select({ value: count() }).from(users);
+    if (Number(userCount?.value ?? 0) > 0) {
+      res.status(403).json({
+        error: 'Public registration is closed because an agency owner already exists. Ask your agency administrator to invite you.',
+      });
+      return;
+    }
+
     const existing = await db
       .select({ id: users.id })
       .from(users)
@@ -141,6 +158,8 @@ router.post('/register', async (req, res) => {
   } catch (error) {
     console.error('Register failed:', error);
     res.status(500).json({ error: 'Could not complete registration. Please try again.' });
+  } finally {
+    registrationInProgress = false;
   }
 });
 
