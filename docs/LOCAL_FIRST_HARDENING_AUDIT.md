@@ -224,3 +224,19 @@ The existing application has a broad set of agency modules and is being improved
 **Important limitations:** Editing expenses is supported by the API but not yet exposed in the UI. Receipt attachments, approval workflows, exports, period summaries, profit-and-loss and cash-flow statements are not yet implemented. The expense reference is intentionally not unique because blank references are valid and can repeat.
 
 **Verification:** UI and API code committed. GitHub Actions runs are still queued, so TypeScript, build, database migration and browser interaction have not yet been verified.
+
+
+### Invoice currency integrity and currency-separated reporting
+
+**Implemented:**
+- New invoices require an explicit USD or KES selection and persist that currency with the invoice.
+- Paystack checkout must use the currency already recorded on the invoice. The client cannot switch the currency at checkout.
+- Legacy invoices retain a NULL currency; no automatic USD/KES assumption or silent historical backfill is performed. Their online checkout is blocked until they are replaced or explicitly classified through a future migration/admin workflow.
+- Billing dashboard revenue, recurring revenue, outstanding balances and Paystack collections are grouped by currency; unclassified legacy invoices are counted separately.
+- Reports now calculate paid revenue, recorded expenses, net after recorded expenses, and recurring revenue independently for USD and KES. CSV export includes those currency-specific lines.
+
+**Limitations / verification still required:**
+- There is not yet an admin UI to classify historical invoices. Do not alter legacy invoice currency directly in the database without reviewing source records.
+- The report's net figure is revenue less expenses recorded in this system for the selected period; it is not a complete statutory profit-and-loss statement. It excludes unrecorded costs, tax adjustments, accruals, depreciation, and other accounting adjustments.
+- Bank reconciliation and receipt attachments are not implemented.
+- GitHub Actions has remained queued; no successful build, automated test, PGlite migration test, or browser test is claimed.
