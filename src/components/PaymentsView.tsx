@@ -26,6 +26,7 @@ interface InvoiceRow {
   invoiceNumber: string;
   title: string;
   amountCents: number;
+  currency: 'USD' | 'KES' | null;
   isRecurring: boolean;
   status: 'DRAFT' | 'SENT' | 'PAID' | 'OVERDUE' | 'VOID';
   dueAt: string | null;
@@ -132,8 +133,7 @@ export function PaymentsView({ activeOrg, activeRole, onNotify }: PaymentsViewPr
   const [invoiceModalOpen, setInvoiceModalOpen] = useState(false);
   const [pkgModalOpen, setPkgModalOpen] = useState(false);
   const [paystackModalOpen, setPaystackModalOpen] = useState(false);
-  const [paystackCurrencyModal, setPaystackCurrencyModal] = useState<{ invoiceId: number; title: string; amountCents: number } | null>(null);
-  const [selectedCurrency, setSelectedCurrency] = useState<'USD' | 'KES'>('USD');
+  const [paystackCurrencyModal, setPaystackCurrencyModal] = useState<{ invoiceId: number; title: string; amountCents: number; currency: 'USD' | 'KES' } | null>(null);
   const [printInvoice, setPrintInvoice] = useState<InvoiceRow | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -143,6 +143,7 @@ export function PaymentsView({ activeOrg, activeRole, onNotify }: PaymentsViewPr
     packageId: '',
     title: '',
     amountDollars: '497.00',
+    currency: 'KES' as 'USD' | 'KES',
     isRecurring: true,
     status: 'SENT' as 'DRAFT' | 'SENT' | 'PAID',
     dueDate: '',
@@ -267,6 +268,7 @@ export function PaymentsView({ activeOrg, activeRole, onNotify }: PaymentsViewPr
           contactId: invForm.contactId ? Number(invForm.contactId) : null,
           title: invForm.title.trim(),
           amountCents,
+          currency: invForm.currency,
           isRecurring: invForm.isRecurring,
           status: invForm.status,
           dueAt: invForm.dueDate ? new Date(invForm.dueDate).toISOString() : null,
@@ -279,6 +281,7 @@ export function PaymentsView({ activeOrg, activeRole, onNotify }: PaymentsViewPr
         packageId: '',
         title: '',
         amountDollars: '497.00',
+        currency: 'KES',
         isRecurring: true,
         status: 'SENT',
         dueDate: '',
@@ -395,7 +398,7 @@ export function PaymentsView({ activeOrg, activeRole, onNotify }: PaymentsViewPr
           method: 'POST',
           body: JSON.stringify({
             invoiceId: paystackCurrencyModal.invoiceId,
-            currency: selectedCurrency,
+            currency: paystackCurrencyModal.currency,
           }),
         },
       );
@@ -583,7 +586,7 @@ export function PaymentsView({ activeOrg, activeRole, onNotify }: PaymentsViewPr
                         {inv.isRecurring ? 'Recurring Monthly' : 'One-Time'}
                       </td>
                       <td className="py-3 px-4 font-semibold text-slate-900 tabular-nums">
-                        {formatCurrency(inv.amountCents)}
+                        {formatCurrency(inv.amountCents, inv.currency ?? 'USD')}{!inv.currency && <span className="block text-[10px] text-amber-700">Currency not classified</span>}
                       </td>
                       <td className="py-3 px-4">
                         <span
@@ -613,6 +616,7 @@ export function PaymentsView({ activeOrg, activeRole, onNotify }: PaymentsViewPr
                                   invoiceId: inv.id,
                                   title: `${inv.invoiceNumber} - ${inv.title}`,
                                   amountCents: inv.amountCents,
+                                  currency: inv.currency ?? 'KES',
                                 })
                               }
                               className="px-2.5 py-1 rounded bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-semibold inline-flex items-center gap-1"
@@ -798,7 +802,7 @@ export function PaymentsView({ activeOrg, activeRole, onNotify }: PaymentsViewPr
         <div className="fixed inset-0 z-50 bg-slate-950/50 flex items-center justify-center p-4">
           <div className="bg-white border border-slate-200 rounded-xl w-full max-w-sm overflow-hidden shadow-xl">
             <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
-              <h3 className="text-sm font-semibold text-slate-900">Select Currency for Paystack</h3>
+              <h3 className="text-sm font-semibold text-slate-900">Confirm Paystack Checkout</h3>
               <button
                 type="button"
                 onClick={() => setPaystackCurrencyModal(null)}
@@ -813,32 +817,10 @@ export function PaymentsView({ activeOrg, activeRole, onNotify }: PaymentsViewPr
                 <div className="text-slate-500 mt-0.5">Amount: {formatCurrency(paystackCurrencyModal.amountCents)}</div>
               </div>
 
-              <div>
-                <label className="block font-medium text-slate-700 mb-1.5">Currency</label>
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setSelectedCurrency('USD')}
-                    className={`py-2 px-3 rounded-lg border text-center font-semibold ${
-                      selectedCurrency === 'USD'
-                        ? 'border-blue-600 bg-blue-50 text-blue-800'
-                        : 'border-slate-300 bg-white text-slate-700'
-                    }`}
-                  >
-                    USD ($)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setSelectedCurrency('KES')}
-                    className={`py-2 px-3 rounded-lg border text-center font-semibold ${
-                      selectedCurrency === 'KES'
-                        ? 'border-blue-600 bg-blue-50 text-blue-800'
-                        : 'border-slate-300 bg-white text-slate-700'
-                    }`}
-                  >
-                    KES (Sh)
-                  </button>
-                </div>
+              <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
+                <span className="text-slate-500">Invoice currency: </span>
+                <strong className="text-slate-900">{paystackCurrencyModal.currency}</strong>
+                <p className="text-[11px] text-slate-500 mt-1">Checkout currency is fixed to the currency recorded on this invoice.</p>
               </div>
 
               <div className="text-[11px] text-slate-500 bg-slate-50 p-3 rounded-lg border border-slate-200">
@@ -1071,7 +1053,7 @@ export function PaymentsView({ activeOrg, activeRole, onNotify }: PaymentsViewPr
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
                   <label className="block text-xs font-medium text-slate-700 mb-1">
-                    Amount (USD)
+                    Amount ({invForm.currency})
                   </label>
                   <input
                     type="number"
@@ -1082,6 +1064,12 @@ export function PaymentsView({ activeOrg, activeRole, onNotify }: PaymentsViewPr
                     onChange={(e) => setInvForm({ ...invForm, amountDollars: e.target.value })}
                     className="w-full h-9 px-3 rounded-lg border border-slate-300 text-xs text-slate-800 tabular-nums"
                   />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">Currency</label>
+                  <select value={invForm.currency} onChange={(e) => setInvForm({ ...invForm, currency: e.target.value as 'USD' | 'KES' })} className="w-full h-9 px-3 rounded-lg border border-slate-300 text-xs text-slate-800">
+                    <option value="KES">KES — Kenyan Shilling</option><option value="USD">USD — US Dollar</option>
+                  </select>
                 </div>
                 <div>
                   <label className="block text-xs font-medium text-slate-700 mb-1">Status</label>
@@ -1287,7 +1275,7 @@ export function PaymentsView({ activeOrg, activeRole, onNotify }: PaymentsViewPr
                   </div>
                 </div>
                 <div className="text-lg font-bold text-slate-900 tabular-nums">
-                  {formatCurrency(printInvoice.amountCents)}
+                  {formatCurrency(printInvoice.amountCents, printInvoice.currency ?? 'USD')}{!printInvoice.currency && <span className="block text-[10px] text-amber-700">Legacy invoice — currency unclassified</span>}
                 </div>
               </div>
               <div className="text-[11px] text-slate-500 pt-2">
