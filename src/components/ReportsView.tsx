@@ -40,8 +40,9 @@ interface ReportPayload {
     dealsWonInRange: number;
     dealsLostInRange: number;
     winRatePercent: number;
-    paidRevenueInRangeCents: number;
-    mrrCents: number;
+    financeByCurrency: Array<{ currency: 'USD' | 'KES'; revenueCents: number; expenseCents: number; netCents: number; mrrCents: number }>;
+    unclassifiedPaidInvoiceCount: number;
+    unclassifiedPaidInvoiceCents: number;
     appointmentsInRange: number;
     tasksCompletedInRange: number;
     emailsSentTotal: number;
@@ -69,6 +70,23 @@ const RANGE_OPTIONS: Array<{ value: RangeKey; label: string }> = [
   { value: '90d', label: '90D' },
   { value: '365d', label: '12M' },
 ];
+
+function formatCurrencyAmount(cents: number, currency: 'USD' | 'KES'): string {
+  const amount = cents / 100;
+  return currency === 'KES'
+    ? `KES ${amount.toLocaleString('en-US', { maximumFractionDigits: 2 })}`
+    : amount.toLocaleString('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 2 });
+}
+
+function financeBreakdown(
+  rows: ReportPayload['summary']['financeByCurrency'],
+  key: 'revenueCents' | 'expenseCents' | 'netCents' | 'mrrCents',
+): string {
+  return (['KES', 'USD'] as const).map((currency) => {
+    const row = rows.find((item) => item.currency === currency);
+    return formatCurrencyAmount(row?.[key] ?? 0, currency);
+  }).join(' · ');
+}
 
 function formatUsd(cents: number): string {
   return (cents / 100).toLocaleString('en-US', {
@@ -195,10 +213,10 @@ export function ReportsView({ activeOrg, onNotify }: ReportsViewProps) {
           <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
             <KpiMetricCard
               label={`Paid Revenue (${report.range.label})`}
-              value={formatUsd(report.summary.paidRevenueInRangeCents)}
+              value={financeBreakdown(report.summary.financeByCurrency, 'revenueCents')}
               icon={<DollarSign className="w-4 h-4 text-emerald-600" />}
               accentTone="success"
-              detail={`MRR: ${formatUsd(report.summary.mrrCents)}`}
+              detail={`Expenses: ${financeBreakdown(report.summary.financeByCurrency, 'expenseCents')} · Net: ${financeBreakdown(report.summary.financeByCurrency, 'netCents')} · ${report.summary.unclassifiedPaidInvoiceCount} legacy paid invoices unclassified`}
             />
             <KpiMetricCard
               label="Open Pipeline"
