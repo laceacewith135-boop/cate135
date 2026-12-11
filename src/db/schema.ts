@@ -315,9 +315,6 @@ export const expenses = pgTable(
     createdAt: timestamp('created_at').defaultNow().notNull(),
     updatedAt: timestamp('updated_at').defaultNow().notNull(),
   },
-  (table) => [
-    uniqueIndex('expenses_org_reference_idx').on(table.organizationId, table.reference),
-  ],
 );
 
 export const emailTemplates = pgTable('email_templates', {
