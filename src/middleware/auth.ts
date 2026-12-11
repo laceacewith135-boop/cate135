@@ -1,4 +1,4 @@
-import { and, eq, gt } from 'drizzle-orm';
+import { and, count, eq, gt } from 'drizzle-orm';
 import type { NextFunction, Request, Response } from 'express';
 import { db } from '../db/index.ts';
 import { organizations, sessions, users } from '../db/schema.ts';
@@ -127,6 +127,16 @@ export async function requireAuth(
           .returning();
         dbUser = linked;
       } else {
+        // Google/Firebase sign-in must not bypass the first-owner-only registration
+        // policy. Existing invited accounts may still link by their matching email.
+        const [userCount] = await db.select({ value: count() }).from(users);
+        if (Number(userCount?.value ?? 0) > 0) {
+          res.status(403).json({
+            error: 'This account has not been invited to a workspace. Ask your agency administrator for access.',
+          });
+          return;
+        }
+
         const [created] = await db
           .insert(users)
           .values({
