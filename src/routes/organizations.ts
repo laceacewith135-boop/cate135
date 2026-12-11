@@ -1,4 +1,4 @@
-import { and, desc, eq } from 'drizzle-orm';
+import { and, desc, eq, inArray } from 'drizzle-orm';
 import { Router } from 'express';
 import { z } from 'zod';
 import { db } from '../db/index.ts';
@@ -104,6 +104,25 @@ router.get('/', requireAuth, async (req: AuthRequest, res) => {
 });
 
 router.post('/', requireAuth, async (req: AuthRequest, res) => {
+  // Creating an organization grants its creator OWNER access. Only an existing
+  // organization owner may create another workspace; first-owner bootstrap is
+  // handled exclusively by the registration flow.
+  const ownerMemberships = await db
+    .select({ id: organizationMemberships.id })
+    .from(organizationMemberships)
+    .where(
+      and(
+        eq(organizationMemberships.userId, req.authUser!.id),
+        inArray(organizationMemberships.role, ['OWNER', 'AGENCY_OWNER', 'ACCOUNT_OWNER']),
+      ),
+    )
+    .limit(1);
+
+  if (ownerMemberships.length === 0) {
+    res.status(403).json({ error: 'Only an existing workspace owner can create another workspace.' });
+    return;
+  }
+
   const parsed = createOrgSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid workspace name.' });
