@@ -328,7 +328,7 @@ router.get(
       { metric: 'Total Contacts', value: String(s.totalContacts) },
       { metric: 'New Contacts in Period', value: String(s.newContactsInRange) },
       { metric: 'Active Clients', value: String(s.activeClients) },
-      { metric: 'Open Pipeline (USD)', value: (s.openPipelineCents / 100).toFixed(2) },
+      { metric: 'Open Pipeline (currency unspecified)', value: (s.openPipelineCents / 100).toFixed(2) },
       { metric: 'Deals Won in Period', value: String(s.dealsWonInRange) },
       { metric: 'Win Rate (%)', value: String(s.winRatePercent) },
       ...s.financeByCurrency.flatMap((item) => [
