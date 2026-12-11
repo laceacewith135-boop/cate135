@@ -4,45 +4,42 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-
-if (-not (Test-Path $BackupFile)) {
-    Write-Error "Backup file not found: $BackupFile"
+$BackupFile = (Resolve-Path $BackupFile).Path
+if ([IO.Path]::GetExtension($BackupFile) -ne ".zip") {
+    throw "Expected a .zip backup created by .\backup.ps1."
 }
 
-$envPath = Join-Path $PSScriptRoot ".env"
-if (Test-Path $envPath) {
-    Get-Content $envPath | ForEach-Object {
-        $line = $_.Trim()
-        if ($line -and -not $line.StartsWith("#") -and $line.Contains("=")) {
-            $parts = $line.Split("=", 2)
-            $key = $parts[0].Trim()
-            $val = $parts[1].Trim().Trim('"').Trim("'")
-            if ($key) { Set-Item -Path "env:$key" -Value $val }
-        }
-    }
-}
+$root = $PSScriptRoot
+$dataDir = Join-Path $root "localgrowth_pgdata"
+$timestamp = Get-Date -Format "yyyyMMdd-HHmmss"
 
-$confirm = Read-Host "This will restore '$BackupFile' into the database. Type YES to continue"
-if ($confirm -ne "YES") {
+$confirm = Read-Host "Stop LocalGrowth OS completely. Restore '$BackupFile'? Type RESTORE to continue"
+if ($confirm -ne "RESTORE") {
     Write-Host "Restore cancelled." -ForegroundColor Yellow
     exit 0
 }
 
-$dbUser = if ($env:SQL_USER) { $env:SQL_USER } else { "localgrowth" }
-$dbName = if ($env:SQL_DB_NAME) { $env:SQL_DB_NAME } else { "localgrowth_os" }
-
-Write-Host "Restoring database '$dbName' from $BackupFile ..." -ForegroundColor Cyan
-$containerTmp = "/tmp/localgrowth_restore.sql"
+$tempDir = Join-Path $env:TEMP "localgrowth-restore-$timestamp"
+New-Item -ItemType Directory -Path $tempDir -Force | Out-Null
 try {
-    docker cp $BackupFile "localgrowth_postgres:$containerTmp"
-    if ($LASTEXITCODE -ne 0) {
-        Write-Error "Failed to copy backup into PostgreSQL container."
+    Expand-Archive -Path $BackupFile -DestinationPath $tempDir -Force
+    $restoredDir = Join-Path $tempDir "localgrowth_pgdata"
+    if (-not (Test-Path $restoredDir)) {
+        throw "The archive does not contain the expected localgrowth_pgdata folder. Existing data was not changed."
     }
-    docker exec localgrowth_postgres psql -v ON_ERROR_STOP=1 -U $dbUser -d $dbName -f $containerTmp
-    if ($LASTEXITCODE -ne 0) {
-        Write-Error "psql restore failed."
+
+    if (Test-Path $dataDir) {
+        $safetyDir = Join-Path $root "backups\pre-restore-$timestamp"
+        New-Item -ItemType Directory -Path $safetyDir -Force | Out-Null
+        Copy-Item -Path $dataDir -Destination (Join-Path $safetyDir "localgrowth_pgdata") -Recurse
+        Write-Host "Pre-restore data copy saved to $safetyDir" -ForegroundColor Yellow
+        Remove-Item -Path $dataDir -Recurse -Force
     }
+
+    Copy-Item -Path $restoredDir -Destination $dataDir -Recurse
+    Write-Host "Database files restored. Start the app and verify your records before deleting any backup." -ForegroundColor Green
 } finally {
-    docker exec localgrowth_postgres rm -f $containerTmp 2>$null | Out-Null
+    if (Test-Path $tempDir) {
+        Remove-Item -Path $tempDir -Recurse -Force
+    }
 }
-Write-Host "Restore complete." -ForegroundColor Green
