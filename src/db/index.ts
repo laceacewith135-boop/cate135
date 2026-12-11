@@ -140,6 +140,43 @@ export async function initDbSchema(): Promise<void> {
       CREATE INDEX IF NOT EXISTS idx_expenses_org_date ON expenses (organization_id, expense_date DESC);
     `);
 
+    // Bank statement reconciliation tables. Currency and direction constraints
+    // prevent cross-currency and credit/debit matching mistakes at the storage layer.
+    await client.query(`
+      CREATE TABLE IF NOT EXISTS bank_accounts (
+        id SERIAL PRIMARY KEY,
+        organization_id INTEGER NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+        name TEXT NOT NULL,
+        bank_name TEXT NOT NULL DEFAULT '',
+        currency TEXT NOT NULL CHECK (currency IN ('USD', 'KES')),
+        account_last4 TEXT NOT NULL DEFAULT '',
+        is_active BOOLEAN NOT NULL DEFAULT TRUE,
+        created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMP NOT NULL DEFAULT NOW()
+      );
+      CREATE INDEX IF NOT EXISTS idx_bank_accounts_org ON bank_accounts (organization_id, is_active);
+
+      CREATE TABLE IF NOT EXISTS bank_statement_transactions (
+        id SERIAL PRIMARY KEY,
+        organization_id INTEGER NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+        bank_account_id INTEGER NOT NULL REFERENCES bank_accounts(id) ON DELETE CASCADE,
+        fingerprint TEXT NOT NULL,
+        transaction_date TIMESTAMP NOT NULL,
+        description TEXT NOT NULL,
+        reference TEXT NOT NULL DEFAULT '',
+        direction TEXT NOT NULL CHECK (direction IN ('CREDIT', 'DEBIT')),
+        amount_cents INTEGER NOT NULL CHECK (amount_cents > 0),
+        currency TEXT NOT NULL CHECK (currency IN ('USD', 'KES')),
+        match_type TEXT NOT NULL DEFAULT 'UNMATCHED' CHECK (match_type IN ('UNMATCHED', 'PAYMENT', 'EXPENSE', 'IGNORED')),
+        matched_record_id INTEGER,
+        matched_at TIMESTAMP,
+        created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+        UNIQUE (bank_account_id, fingerprint)
+      );
+      CREATE INDEX IF NOT EXISTS idx_bank_statement_org_date ON bank_statement_transactions (organization_id, transaction_date DESC);
+      CREATE INDEX IF NOT EXISTS idx_bank_statement_account_match ON bank_statement_transactions (bank_account_id, match_type);
+    `);
+
     // Align persisted defaults with the supported local-first Ollama model.
     // This also upgrades existing databases whose original defaults referenced Gemini.
     await client.query(`
