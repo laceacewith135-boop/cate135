@@ -152,6 +152,16 @@ router.post('/paystack/webhook', async (req, res) => {
 
     // Idempotency deduplication per Paystack event key
     const eventType = String(event.event);
+    // A valid signature alone does not prove this payment matches the transaction.
+    if (eventType === 'charge.success') {
+      const paidAmount = Number(event.data?.amount);
+      const paidCurrency = String(event.data?.currency || '').toUpperCase();
+      if (!Number.isSafeInteger(paidAmount) || paidAmount !== tx.amountCents || paidCurrency !== tx.currency.toUpperCase()) {
+        console.warn('Paystack webhook amount/currency mismatch for reference:', reference);
+        res.status(409).json({ error: 'Payment amount or currency does not match the recorded transaction.' });
+        return;
+      }
+    }
     const eventKey = `${eventType}:${reference}:${String(event.data?.id || '')}`;
     const [insertedReceipt] = await db
       .insert(webhookReceipts)
@@ -188,14 +198,14 @@ router.post('/paystack/webhook', async (req, res) => {
         .where(and(eq(paymentTransactions.id, tx.id), ne(paymentTransactions.status, 'SUCCESS')))
         .returning();
 
-      if (transitioned && tx.invoiceId && paidAmount >= tx.amountCents) {
+      if (transitioned && tx.invoiceId) {
         await db
           .update(invoices)
           .set({
             status: 'PAID',
             paidAt: new Date(),
           })
-          .where(eq(invoices.id, tx.invoiceId));
+          .where(and(eq(invoices.id, tx.invoiceId), eq(invoices.organizationId, tx.organizationId)));
 
         await db.insert(notifications).values({
           organizationId: tx.organizationId,
@@ -571,6 +581,13 @@ router.get('/paystack/verify/:reference', requireAuth, requireOrganization, asyn
       .limit(1);
 
     if (verification.status === 'success') {
+      if (tx && (verification.reference !== tx.reference ||
+        verification.amountCents !== tx.amountCents ||
+        verification.currency.toUpperCase() !== tx.currency.toUpperCase())) {
+        console.warn('Paystack verification amount/currency/reference mismatch:', reference);
+        res.status(409).json({ error: 'Verified payment details do not match the recorded transaction.' });
+        return;
+      }
       if (tx && tx.status !== 'SUCCESS') {
         await db
           .update(paymentTransactions)
@@ -586,7 +603,7 @@ router.get('/paystack/verify/:reference', requireAuth, requireOrganization, asyn
           await db
             .update(invoices)
             .set({ status: 'PAID', paidAt: new Date() })
-            .where(eq(invoices.id, tx.invoiceId));
+            .where(and(eq(invoices.id, tx.invoiceId), eq(invoices.organizationId, orgId)));
 
           await db.insert(notifications).values({
             organizationId: orgId,
