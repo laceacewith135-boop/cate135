@@ -498,7 +498,7 @@ export async function chatWithOllama(params: {
       baseUrl,
       model: payload.model || model,
       answer: parsed.answer,
-      reasoning: [parsed.reasoning, message.thinking || ''].filter(Boolean).join('\\n\\n'),
+      reasoning: [parsed.reasoning, message.thinking || ''].filter(Boolean).join('\n\n'),
       toolCalls,
       supportsTools: Boolean(params.tools?.length),
       durationMs: Date.now() - startedAt,
@@ -556,7 +556,7 @@ export async function generateWithOllama(params: {
       baseUrl: DEFAULT_OLLAMA_BASE_URL,
       model: `${model} (offline-template)`,
       answer: generateDeterministicDraft(params.systemPrompt, params.userPrompt),
-      reasoning: '',
+      reasoning: 'Ollama is unavailable. This response was produced by the built-in deterministic template engine, not by an AI model.',
       durationMs: Date.now() - startedAt,
     };
   }
