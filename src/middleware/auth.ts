@@ -105,6 +105,7 @@ export async function requireAuth(
       .limit(1);
 
     let dbUser: AuthenticatedUser;
+    let createdFirstOwner = false;
     if (existingByUid.length > 0) {
       const [updated] = await db
         .update(users)
@@ -153,6 +154,7 @@ export async function requireAuth(
           })
           .returning();
         dbUser = created;
+        createdFirstOwner = true;
       }
     }
 
@@ -161,11 +163,16 @@ export async function requireAuth(
       return;
     }
 
-    // Ensure first-time user has a default agency workspace
+    // Only the newly created first Firebase owner may bootstrap a workspace.
+    // Existing orphaned accounts must be explicitly re-provisioned by an admin.
     let userOrgs = await getUserOrganizations(dbUser.id);
-    if (userOrgs.length === 0) {
+    if (userOrgs.length === 0 && createdFirstOwner) {
       await provisionOrganizationForUser(dbUser.id, `${displayName.split(' ')[0]}'s Agency`, 'OWNER');
       userOrgs = await getUserOrganizations(dbUser.id);
+    }
+    if (userOrgs.length === 0) {
+      res.status(403).json({ error: 'Your account is not assigned to a workspace. Ask an agency administrator for access.' });
+      return;
     }
 
     req.authUser = dbUser;
