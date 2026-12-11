@@ -13,5 +13,6 @@ coverage/
 *.sqlite3
 .gmp_cache/
 localgrowth_pgdata/
+backups/
 *.pgdata/
 
