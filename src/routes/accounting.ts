@@ -1,8 +1,8 @@
-import { and, asc, desc, eq, inArray, lte } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, inArray, lt, lte } from 'drizzle-orm';
 import { Router } from 'express';
 import { z } from 'zod';
 import { db } from '../db/index.ts';
-import { chartOfAccounts, expenses, invoices, journalEntries, journalEntryLines, paymentTransactions } from '../db/schema.ts';
+import { accountingPeriodEvents, accountingPeriods, chartOfAccounts, expenses, invoices, journalEntries, journalEntryLines, paymentTransactions } from '../db/schema.ts';
 import { calculateTrialBalance, reverseJournalLines, validateJournalLines } from '../lib/general-ledger.ts';
 import { buildBalanceSheet, buildCashFlowStatement, buildIncomeStatement, type CashFlowJournalLine, type FinancialStatementLine } from '../lib/financial-statements.ts';
 import { getExpensePostingAccounts } from '../lib/expense-posting.ts';
@@ -79,6 +79,136 @@ async function ensureDefaultAccounts(organizationId: number) {
 }
 
 router.use(requireAuth, requireOrganization, requireModuleAccess('payments', 'read'));
+
+const PERIOD_ADMIN_ROLES = ['OWNER', 'AGENCY_OWNER', 'ADMIN', 'AGENCY_ADMIN'] as const;
+const periodActionSchema = z.object({
+  periodStart: z.string().regex(/^\\d{4}-\\d{2}-01$/, 'Choose the first day of a month.'),
+  reason: z.string().trim().min(5).max(240),
+});
+
+router.get('/periods', async (req: AuthRequest, res) => {
+  try {
+    const periods = await db.select().from(accountingPeriods)
+      .where(eq(accountingPeriods.organizationId, req.activeOrg!.id))
+      .orderBy(desc(accountingPeriods.periodStart));
+    const events = periods.length ? await db.select().from(accountingPeriodEvents)
+      .where(eq(accountingPeriodEvents.organizationId, req.activeOrg!.id))
+      .orderBy(desc(accountingPeriodEvents.createdAt)) : [];
+    res.json({ periods, events });
+  } catch (error) {
+    console.error('Load accounting periods failed:', error);
+    res.status(500).json({ error: 'Could not load accounting periods.' });
+  }
+});
+
+router.post('/periods/close', requireModuleAccess('payments', 'write'), requireRole(PERIOD_ADMIN_ROLES), async (req: AuthRequest, res) => {
+  const parsed = periodActionSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Choose a valid month and provide a reason for closing it.' });
+    return;
+  }
+  const start = new Date(parsed.data.periodStart + 'T00:00:00.000Z');
+  if (start.toISOString().slice(0, 10) !== parsed.data.periodStart) {
+    res.status(400).json({ error: 'Invalid accounting month.' });
+    return;
+  }
+  const end = new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + 1, 1));
+  const organizationId = req.activeOrg!.id;
+  try {
+    const entries = await db.select().from(journalEntries).where(and(
+      eq(journalEntries.organizationId, organizationId),
+      gte(journalEntries.entryDate, start),
+      lt(journalEntries.entryDate, end),
+    ));
+    if (entries.length) {
+      const lines = await db.select().from(journalEntryLines).where(and(
+        eq(journalEntryLines.organizationId, organizationId),
+        inArray(journalEntryLines.journalEntryId, entries.map((entry) => entry.id)),
+      ));
+      const totals = new Map<number, { debit: number; credit: number; count: number }>();
+      for (const line of lines) {
+        const current = totals.get(line.journalEntryId) ?? { debit: 0, credit: 0, count: 0 };
+        current.debit += line.debitCents;
+        current.credit += line.creditCents;
+        current.count += 1;
+        totals.set(line.journalEntryId, current);
+      }
+      const invalid = entries.filter((entry) => {
+        const total = totals.get(entry.id);
+        return !total || total.count < 2 || total.debit !== total.credit || !Number.isSafeInteger(total.debit);
+      });
+      if (invalid.length) {
+        res.status(409).json({ error: 'This month cannot be closed because one or more journal entries are incomplete or unbalanced.', affectedEntryNumbers: invalid.slice(0, 10).map((entry) => entry.entryNumber), affectedCount: invalid.length });
+        return;
+      }
+    }
+    const result = await db.transaction(async (tx) => {
+      const [existing] = await tx.select().from(accountingPeriods).where(and(
+        eq(accountingPeriods.organizationId, organizationId),
+        eq(accountingPeriods.periodStart, start),
+      )).limit(1);
+      if (existing?.status === 'CLOSED') return { conflict: true as const, period: existing };
+      let period;
+      if (existing) {
+        [period] = await tx.update(accountingPeriods).set({
+          periodEnd: end, status: 'CLOSED', closedAt: new Date(),
+          closedByUserId: req.authUser!.id, reopenedAt: null, reopenedByUserId: null, updatedAt: new Date(),
+        }).where(and(eq(accountingPeriods.id, existing.id), eq(accountingPeriods.organizationId, organizationId))).returning();
+      } else {
+        [period] = await tx.insert(accountingPeriods).values({
+          organizationId, periodStart: start, periodEnd: end, status: 'CLOSED',
+          closedAt: new Date(), closedByUserId: req.authUser!.id,
+        }).returning();
+      }
+      await tx.insert(accountingPeriodEvents).values({
+        organizationId, accountingPeriodId: period.id, action: 'CLOSED',
+        reason: parsed.data.reason, performedByUserId: req.authUser!.id,
+      });
+      return { conflict: false as const, period };
+    });
+    if (result.conflict) {
+      res.status(409).json({ error: 'This accounting month is already closed.' });
+      return;
+    }
+    res.status(201).json({ period: result.period, entriesChecked: entries.length });
+  } catch (error) {
+    console.error('Close accounting period failed:', error);
+    res.status(500).json({ error: 'Could not close this accounting period.' });
+  }
+});
+
+router.post('/periods/:periodId/reopen', requireModuleAccess('payments', 'write'), requireRole(PERIOD_ADMIN_ROLES), async (req: AuthRequest, res) => {
+  const periodId = Number(req.params.periodId);
+  const parsed = z.object({ reason: z.string().trim().min(5).max(240) }).safeParse(req.body);
+  if (!Number.isSafeInteger(periodId) || periodId <= 0 || !parsed.success) {
+    res.status(400).json({ error: 'Provide a valid accounting period and a reason for reopening it.' });
+    return;
+  }
+  const organizationId = req.activeOrg!.id;
+  try {
+    const result = await db.transaction(async (tx) => {
+      const [period] = await tx.select().from(accountingPeriods).where(and(
+        eq(accountingPeriods.id, periodId), eq(accountingPeriods.organizationId, organizationId),
+      )).limit(1);
+      if (!period) return { missing: true as const };
+      if (period.status !== 'CLOSED') return { closed: false as const };
+      const [updated] = await tx.update(accountingPeriods).set({
+        status: 'OPEN', reopenedAt: new Date(), reopenedByUserId: req.authUser!.id, updatedAt: new Date(),
+      }).where(and(eq(accountingPeriods.id, periodId), eq(accountingPeriods.organizationId, organizationId))).returning();
+      await tx.insert(accountingPeriodEvents).values({
+        organizationId, accountingPeriodId: periodId, action: 'REOPENED',
+        reason: parsed.data.reason, performedByUserId: req.authUser!.id,
+      });
+      return { missing: false as const, closed: true as const, period: updated };
+    });
+    if (result.missing) { res.status(404).json({ error: 'Accounting period not found in this workspace.' }); return; }
+    if (!result.closed) { res.status(409).json({ error: 'This accounting period is already open.' }); return; }
+    res.json({ period: result.period });
+  } catch (error) {
+    console.error('Reopen accounting period failed:', error);
+    res.status(500).json({ error: 'Could not reopen this accounting period.' });
+  }
+});
 
 router.get('/accounts', async (req: AuthRequest, res) => {
   try {
