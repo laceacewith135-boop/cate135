@@ -40,6 +40,9 @@ interface ExpenseRow {
   vendor: string; reference: string; notes: string;
 }
 
+interface BankAccountRow { id: number; name: string; bankName: string; currency: 'USD' | 'KES'; accountLast4: string; isActive: boolean; }
+interface BankStatementRow { id: number; bankAccountId: number; transactionDate: string; description: string; reference: string; direction: 'CREDIT' | 'DEBIT'; amountCents: number; currency: 'USD' | 'KES'; matchType: 'UNMATCHED' | 'PAYMENT' | 'EXPENSE' | 'IGNORED'; matchedRecordId: number | null; }
+
 interface PackageRow {
   id: number;
   name: string;
@@ -121,7 +124,7 @@ function formatDate(iso: string | null): string {
 }
 
 export function PaymentsView({ activeOrg, activeRole, onNotify }: PaymentsViewProps) {
-  const [tab, setTab] = useState<'invoices' | 'packages' | 'transactions' | 'expenses'>('invoices');
+  const [tab, setTab] = useState<'invoices' | 'packages' | 'transactions' | 'expenses' | 'reconciliation'>('invoices');
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
   const [loading, setLoading] = useState(true);
   const [data, setData] = useState<PaymentsPayload | null>(null);
@@ -129,6 +132,15 @@ export function PaymentsView({ activeOrg, activeRole, onNotify }: PaymentsViewPr
   const [expensesLoading, setExpensesLoading] = useState(false);
   const [expenseFormOpen, setExpenseFormOpen] = useState(false);
   const [expenseSaving, setExpenseSaving] = useState(false);
+  const [bankAccounts, setBankAccounts] = useState<BankAccountRow[]>([]);
+  const [bankRows, setBankRows] = useState<BankStatementRow[]>([]);
+  const [reconLoading, setReconLoading] = useState(false);
+  const [accountFormOpen, setAccountFormOpen] = useState(false);
+  const [accountForm, setAccountForm] = useState({ name: '', bankName: '', currency: 'KES' as 'USD' | 'KES', accountLast4: '' });
+  const [selectedBankAccount, setSelectedBankAccount] = useState('');
+  const [statementCsv, setStatementCsv] = useState('');
+  const [matchSelections, setMatchSelections] = useState<Record<number, string>>({});
+  const [reconSaving, setReconSaving] = useState(false);
   const [expenseForm, setExpenseForm] = useState({
     description: '', category: 'OTHER', amount: '', currency: 'KES' as 'USD' | 'KES',
     expenseDate: new Date().toISOString().slice(0, 10), paymentMethod: 'BANK_TRANSFER',
@@ -239,6 +251,102 @@ export function PaymentsView({ activeOrg, activeRole, onNotify }: PaymentsViewPr
       onNotify('Expense deleted.', 'success');
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Could not delete expense.', 'error');
+    }
+  }
+
+  const loadReconciliation = useCallback(async () => {
+    setReconLoading(true);
+    try {
+      const [accountResult, rowResult] = await Promise.all([
+        apiRequest<{ accounts: BankAccountRow[] }>('/api/bank-reconciliation/accounts'),
+        apiRequest<{ transactions: BankStatementRow[] }>('/api/bank-reconciliation/transactions'),
+      ]);
+      setBankAccounts(accountResult.accounts);
+      setBankRows(rowResult.transactions);
+      setSelectedBankAccount((current) => current || String(accountResult.accounts[0]?.id ?? ''));
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Could not load bank reconciliation.', 'error');
+    } finally {
+      setReconLoading(false);
+    }
+  }, [onNotify]);
+
+  useEffect(() => {
+    if (tab === 'reconciliation') loadReconciliation();
+  }, [tab, loadReconciliation]);
+
+  async function saveBankAccount(event: FormEvent) {
+    event.preventDefault();
+    setReconSaving(true);
+    try {
+      const result = await apiRequest<{ account: BankAccountRow }>('/api/bank-reconciliation/accounts', {
+        method: 'POST', body: JSON.stringify(accountForm),
+      });
+      setBankAccounts((current) => [result.account, ...current]);
+      setSelectedBankAccount(String(result.account.id));
+      setAccountFormOpen(false);
+      setAccountForm({ name: '', bankName: '', currency: 'KES', accountLast4: '' });
+      onNotify('Bank account added.', 'success');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Could not add bank account.', 'error');
+    } finally {
+      setReconSaving(false);
+    }
+  }
+
+  async function importBankStatement(event: FormEvent) {
+    event.preventDefault();
+    if (!selectedBankAccount || !statementCsv.trim()) {
+      onNotify('Choose a bank account and select a CSV statement.', 'error');
+      return;
+    }
+    setReconSaving(true);
+    try {
+      const result = await apiRequest<{ imported: number; duplicatesSkipped: number }>('/api/bank-reconciliation/accounts/' + selectedBankAccount + '/import', {
+        method: 'POST', body: JSON.stringify({ csv: statementCsv }),
+      });
+      setStatementCsv('');
+      await loadReconciliation();
+      onNotify(`Imported ${result.imported} lines; skipped ${result.duplicatesSkipped} duplicates.`, 'success');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Statement import failed.', 'error');
+    } finally {
+      setReconSaving(false);
+    }
+  }
+
+  async function reconcileBankRow(row: BankStatementRow) {
+    const selected = matchSelections[row.id] ?? '';
+    const [type, idText] = selected.split(':');
+    const recordId = Number(idText);
+    if ((type !== 'PAYMENT' && type !== 'EXPENSE') || !Number.isSafeInteger(recordId) || recordId <= 0) {
+      onNotify('Choose a matching payment or expense first.', 'error');
+      return;
+    }
+    setReconSaving(true);
+    try {
+      await apiRequest('/api/bank-reconciliation/transactions/' + row.id + '/match', {
+        method: 'POST', body: JSON.stringify({ type, recordId }),
+      });
+      await loadReconciliation();
+      onNotify('Bank statement line reconciled.', 'success');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Could not match this statement line.', 'error');
+    } finally {
+      setReconSaving(false);
+    }
+  }
+
+  async function updateBankRow(row: BankStatementRow, action: 'unmatch' | 'ignore') {
+    setReconSaving(true);
+    try {
+      await apiRequest('/api/bank-reconciliation/transactions/' + row.id + '/' + action, { method: 'POST' });
+      await loadReconciliation();
+      onNotify(action === 'ignore' ? 'Statement line ignored.' : 'Match removed.', 'success');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Could not update statement line.', 'error');
+    } finally {
+      setReconSaving(false);
     }
   }
 
@@ -453,6 +561,7 @@ export function PaymentsView({ activeOrg, activeRole, onNotify }: PaymentsViewPr
                 { value: 'transactions', label: 'Transactions' },
                 { value: 'packages', label: 'Service Packages' },
                 { value: 'expenses', label: 'Expenses' },
+                { value: 'reconciliation', label: 'Bank Reconciliation' },
               ]}
             />
 
@@ -467,6 +576,9 @@ export function PaymentsView({ activeOrg, activeRole, onNotify }: PaymentsViewPr
               </button>
             )}
 
+            {tab === 'reconciliation' && canManage && (
+              <button type="button" onClick={() => setAccountFormOpen((open) => !open)} className="h-9 px-3.5 rounded-lg bg-blue-600 text-white text-xs font-semibold"><Plus className="w-3.5 h-3.5 inline mr-1" />Add Bank Account</button>
+            )}
             {tab === 'expenses' && canManage && (
               <button type="button" onClick={() => setExpenseFormOpen(true)} className="h-9 px-3.5 rounded-lg bg-blue-600 text-white text-xs font-semibold"><Plus className="w-3.5 h-3.5 inline mr-1" />Record Expense</button>
             )}
@@ -697,6 +809,49 @@ export function PaymentsView({ activeOrg, activeRole, onNotify }: PaymentsViewPr
           {expensesLoading ? <div className="p-8 text-center text-xs text-slate-500">Loading expenses…</div> : expenses.length===0 ? <div className="p-10 text-center text-xs text-slate-500">No expenses recorded yet.</div> : (
             <div className="overflow-x-auto"><table className="w-full text-left"><thead><tr className="bg-slate-50 text-[11px] text-slate-600"><th className="p-3">Date</th><th className="p-3">Description</th><th className="p-3">Category</th><th className="p-3">Vendor</th><th className="p-3">Amount</th><th className="p-3">Method</th>{canManage&&<th className="p-3">Actions</th>}</tr></thead><tbody className="divide-y divide-slate-100 text-xs">{expenses.map(exp=><tr key={exp.id}><td className="p-3 whitespace-nowrap">{formatDate(exp.expenseDate)}</td><td className="p-3 font-medium text-slate-900">{exp.description}</td><td className="p-3">{exp.category}</td><td className="p-3">{exp.vendor||'—'}</td><td className="p-3 font-semibold tabular-nums">{formatCurrency(exp.amountCents,exp.currency)}</td><td className="p-3">{exp.paymentMethod.replace('_',' ')}</td>{canManage&&<td className="p-3"><button type="button" onClick={()=>deleteExpense(exp.id)} className="text-red-600">Delete</button></td>}</tr>)}</tbody></table></div>
           )}
+        </section>
+      ) : tab === 'reconciliation' ? (
+        <section className="space-y-4">
+          <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-3">
+            <div className="flex items-center justify-between gap-3"><div><h2 className="text-sm font-semibold text-slate-900">Bank Reconciliation</h2><p className="text-xs text-slate-500 mt-1">Import a CSV statement, then match deposits to successful payments and withdrawals to recorded expenses.</p></div><button type="button" onClick={loadReconciliation} className="text-xs text-blue-700">Refresh</button></div>
+            {accountFormOpen && canManage && (
+              <form onSubmit={saveBankAccount} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 border rounded-lg p-3">
+                <input required minLength={2} maxLength={100} placeholder="Account name (e.g. Main KES)" value={accountForm.name} onChange={e=>setAccountForm({...accountForm,name:e.target.value})} className="h-9 px-3 rounded border text-xs" />
+                <input maxLength={100} placeholder="Bank name" value={accountForm.bankName} onChange={e=>setAccountForm({...accountForm,bankName:e.target.value})} className="h-9 px-3 rounded border text-xs" />
+                <select value={accountForm.currency} onChange={e=>setAccountForm({...accountForm,currency:e.target.value as 'USD'|'KES'})} className="h-9 px-3 rounded border text-xs"><option value="KES">KES</option><option value="USD">USD</option></select>
+                <input inputMode="numeric" maxLength={4} pattern="\\d{0,4}" placeholder="Last 4 digits (optional)" value={accountForm.accountLast4} onChange={e=>setAccountForm({...accountForm,accountLast4:e.target.value.replace(/\\D/g,'').slice(0,4)})} className="h-9 px-3 rounded border text-xs" />
+                <div className="sm:col-span-2 lg:col-span-4 flex justify-end gap-2"><button type="button" onClick={()=>setAccountFormOpen(false)} className="h-8 px-3 border rounded text-xs">Cancel</button><button disabled={reconSaving} className="h-8 px-3 bg-blue-600 text-white rounded text-xs">{reconSaving?'Saving…':'Save Account'}</button></div>
+              </form>
+            )}
+            {bankAccounts.length === 0 ? <p className="text-xs text-slate-500 py-3">Add a bank account to begin. Only the last four digits are stored; do not enter online banking passwords or full card details.</p> : (
+              <>
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <select value={selectedBankAccount} onChange={e=>setSelectedBankAccount(e.target.value)} className="h-9 px-3 border rounded-lg text-xs flex-1">{bankAccounts.map(a=><option key={a.id} value={a.id}>{a.name} · {a.bankName || 'Bank'} · {a.currency} {a.accountLast4 ? '••'+a.accountLast4 : ''}</option>)}</select>
+                  <span className="text-[11px] text-slate-500 self-center">CSV columns: date, description, amount; optional reference, currency. Positive = deposit, negative = withdrawal.</span>
+                </div>
+                <form onSubmit={importBankStatement} className="space-y-2">
+                  <input type="file" accept=".csv,text/csv" onChange={async e=>{const file=e.target.files?.[0];if(file){if(file.size>1_000_000){onNotify('CSV must be no larger than 1 MB.','error');e.target.value='';return;}setStatementCsv(await file.text());}}} className="block w-full text-xs text-slate-600 file:mr-3 file:py-2 file:px-3 file:rounded file:border-0 file:bg-slate-100 file:text-xs" />
+                  <textarea rows={3} value={statementCsv} onChange={e=>setStatementCsv(e.target.value)} placeholder={'date,description,amount,reference\n11/12/2026,Client payment,15000,MPESA-123\n11/12/2026,Office rent,-5000,RENT-1'} className="w-full p-3 border rounded-lg text-xs font-mono" />
+                  <div className="flex justify-end"><button disabled={reconSaving||!statementCsv.trim()} className="h-9 px-4 bg-blue-600 text-white rounded-lg text-xs font-semibold">{reconSaving?'Importing…':'Import Statement CSV'}</button></div>
+                </form>
+              </>
+            )}
+          </div>
+          <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+            <div className="px-4 py-3 border-b flex items-center justify-between"><div><h3 className="text-sm font-semibold text-slate-900">Statement Lines</h3><p className="text-xs text-slate-500">Exact amount and currency matching only. No automatic ledger changes.</p></div><span className="text-[11px] text-slate-500">{bankRows.filter(r=>r.matchType==='UNMATCHED').length} unmatched · {bankRows.filter(r=>r.matchType==='PAYMENT'||r.matchType==='EXPENSE').length} matched</span></div>
+            {reconLoading ? <div className="p-8 text-center text-xs text-slate-500">Loading statement lines…</div> : bankRows.filter(r=>!selectedBankAccount||r.bankAccountId===Number(selectedBankAccount)).length===0 ? <div className="p-10 text-center text-xs text-slate-500">No statement lines yet. Import a CSV statement to begin.</div> : (
+              <div className="overflow-x-auto"><table className="w-full text-left"><thead><tr className="bg-slate-50 text-[11px] text-slate-600"><th className="p-3">Date</th><th className="p-3">Details</th><th className="p-3">Type</th><th className="p-3">Amount</th><th className="p-3">Match</th><th className="p-3">Action</th></tr></thead><tbody className="divide-y text-xs">
+                {bankRows.filter(r=>!selectedBankAccount||r.bankAccountId===Number(selectedBankAccount)).map(row=>{
+                  const candidates = row.direction==='CREDIT'
+                    ? data?.transactions.filter(t=>t.status==='SUCCESS'&&t.amountCents===row.amountCents&&t.currency===row.currency).map(t=>({key:'PAYMENT:'+t.id,label:'Payment '+t.reference+' · '+formatCurrency(t.amountCents,t.currency)})) ?? []
+                    : expenses.filter(e=>e.amountCents===row.amountCents&&e.currency===row.currency).map(e=>({key:'EXPENSE:'+e.id,label:'Expense '+e.description+' · '+formatCurrency(e.amountCents,e.currency)}));
+                  return <tr key={row.id}><td className="p-3 whitespace-nowrap">{formatDate(row.transactionDate)}</td><td className="p-3 min-w-[180px]"><div className="font-medium">{row.description}</div><div className="text-[10px] text-slate-500">{row.reference||'No reference'}</div></td><td className="p-3">{row.direction}</td><td className="p-3 font-semibold whitespace-nowrap">{formatCurrency(row.amountCents,row.currency)}</td><td className="p-3 min-w-[220px]">
+                    {row.matchType==='UNMATCHED' ? <select value={matchSelections[row.id]??''} onChange={e=>setMatchSelections({...matchSelections,[row.id]:e.target.value})} className="h-8 w-full border rounded px-2 text-[11px]"><option value="">Select exact match…</option>{candidates.map(item=><option key={item.key} value={item.key}>{item.label}</option>)}</select> : <span className={row.matchType==='IGNORED'?'text-slate-500':'text-emerald-700 font-semibold'}>{row.matchType}{row.matchedRecordId? ' #'+row.matchedRecordId:''}</span>}
+                  </td><td className="p-3 whitespace-nowrap">{row.matchType==='UNMATCHED' ? <div className="flex gap-2"><button disabled={reconSaving||!matchSelections[row.id]} onClick={()=>reconcileBankRow(row)} className="text-blue-700 font-semibold">Match</button><button disabled={reconSaving} onClick={()=>updateBankRow(row,'ignore')} className="text-slate-500">Ignore</button></div> : row.matchType!=='IGNORED' ? <button disabled={reconSaving} onClick={()=>updateBankRow(row,'unmatch')} className="text-amber-700">Undo match</button> : <span className="text-slate-400">—</span>}</td></tr>;
+                })}
+              </tbody></table></div>
+            )}
+          </div>
         </section>
       ) : tab === 'transactions' ? (
         <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
