@@ -600,10 +600,7 @@ export function PaymentsView({ activeOrg, activeRole, onNotify }: PaymentsViewPr
       });
       setRefundCreditNote(null);
       setRefundForm({number:'',reason:'',amount:'',method:'BANK_TRANSFER',reference:'',date:new Date().toISOString().slice(0,10)});
-      if (customerStatement) {
-        const receivable = receivables?.receivables.find(row => row.businessId || row.contactId);
-        if (receivable) await loadCustomerStatement(receivable);
-      }
+      setCustomerStatement(null);
       await Promise.all([loadReceivables(),loadAccounting()]);
       onNotify('Customer refund recorded and posted to the General Ledger.','success');
     } catch(err) {
