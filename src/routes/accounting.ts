@@ -1,0 +1,241 @@
+import { and, asc, desc, eq, inArray, lte } from 'drizzle-orm';
+import { Router } from 'express';
+import { z } from 'zod';
+import { db } from '../db/index.ts';
+import { chartOfAccounts, journalEntries, journalEntryLines } from '../db/schema.ts';
+import { calculateTrialBalance, validateJournalLines } from '../lib/general-ledger.ts';
+import {
+  type AuthRequest,
+  requireAuth,
+  requireModuleAccess,
+  requireOrganization,
+  requireRole,
+} from '../middleware/auth.ts';
+
+const router = Router();
+const WRITE_ROLES = ['OWNER', 'AGENCY_OWNER', 'ADMIN', 'AGENCY_ADMIN', 'ACCOUNT_OWNER', 'ACCOUNT_ADMIN', 'MANAGER'] as const;
+const DEFAULT_ACCOUNTS = [
+  { code: '1000', name: 'Cash on Hand', accountType: 'ASSET', normalBalance: 'DEBIT' },
+  { code: '1010', name: 'Bank', accountType: 'ASSET', normalBalance: 'DEBIT' },
+  { code: '1100', name: 'Accounts Receivable', accountType: 'ASSET', normalBalance: 'DEBIT' },
+  { code: '2000', name: 'Accounts Payable', accountType: 'LIABILITY', normalBalance: 'CREDIT' },
+  { code: '2100', name: 'Tax Payable', accountType: 'LIABILITY', normalBalance: 'CREDIT' },
+  { code: '3000', name: "Owner's Capital", accountType: 'EQUITY', normalBalance: 'CREDIT' },
+  { code: '3100', name: 'Retained Earnings', accountType: 'EQUITY', normalBalance: 'CREDIT' },
+  { code: '4000', name: 'Service Revenue', accountType: 'REVENUE', normalBalance: 'CREDIT' },
+  { code: '4100', name: 'Other Income', accountType: 'REVENUE', normalBalance: 'CREDIT' },
+  { code: '5000', name: 'Advertising Expense', accountType: 'EXPENSE', normalBalance: 'DEBIT' },
+  { code: '5100', name: 'Software Expense', accountType: 'EXPENSE', normalBalance: 'DEBIT' },
+  { code: '5200', name: 'Payroll Expense', accountType: 'EXPENSE', normalBalance: 'DEBIT' },
+  { code: '5300', name: 'Contractor Expense', accountType: 'EXPENSE', normalBalance: 'DEBIT' },
+  { code: '5400', name: 'Travel Expense', accountType: 'EXPENSE', normalBalance: 'DEBIT' },
+  { code: '5500', name: 'Office Expense', accountType: 'EXPENSE', normalBalance: 'DEBIT' },
+  { code: '5600', name: 'Equipment Expense', accountType: 'EXPENSE', normalBalance: 'DEBIT' },
+  { code: '5700', name: 'Tax Expense', accountType: 'EXPENSE', normalBalance: 'DEBIT' },
+  { code: '5800', name: 'Bank and Payment Fees', accountType: 'EXPENSE', normalBalance: 'DEBIT' },
+  { code: '5900', name: 'Other Expense', accountType: 'EXPENSE', normalBalance: 'DEBIT' },
+] as const;
+
+const journalSchema = z.object({
+  entryDate: z.string().min(10).max(30),
+  description: z.string().trim().min(3).max(240),
+  reference: z.string().trim().max(120).default(''),
+  currency: z.enum(['KES', 'USD']),
+  lines: z.array(z.object({
+    accountId: z.number().int().positive(),
+    description: z.string().trim().max(180).default(''),
+    debitCents: z.number().int().nonnegative().max(2_000_000_000),
+    creditCents: z.number().int().nonnegative().max(2_000_000_000),
+  })).min(2).max(50),
+});
+
+function parseAsOf(value: unknown): Date | null {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
+  const date = new Date(value + 'T23:59:59.999Z');
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+
+async function ensureDefaultAccounts(organizationId: number) {
+  await db.insert(chartOfAccounts).values(DEFAULT_ACCOUNTS.map((account) => ({
+    ...account,
+    organizationId,
+    isSystem: true,
+  }))).onConflictDoNothing();
+}
+
+router.use(requireAuth, requireOrganization, requireModuleAccess('payments', 'read'));
+
+router.get('/accounts', async (req: AuthRequest, res) => {
+  try {
+    await ensureDefaultAccounts(req.activeOrg!.id);
+    const accounts = await db.select().from(chartOfAccounts)
+      .where(eq(chartOfAccounts.organizationId, req.activeOrg!.id))
+      .orderBy(asc(chartOfAccounts.code));
+    res.json({ accounts });
+  } catch (error) {
+    console.error('Load chart of accounts failed:', error);
+    res.status(500).json({ error: 'Could not load chart of accounts.' });
+  }
+});
+
+router.get('/journal-entries', async (req: AuthRequest, res) => {
+  try {
+    const entries = await db.select().from(journalEntries)
+      .where(eq(journalEntries.organizationId, req.activeOrg!.id))
+      .orderBy(desc(journalEntries.entryDate), desc(journalEntries.id))
+      .limit(100);
+    const lines = entries.length
+      ? await db.select({ line: journalEntryLines, account: chartOfAccounts })
+          .from(journalEntryLines)
+          .innerJoin(chartOfAccounts, eq(journalEntryLines.accountId, chartOfAccounts.id))
+          .where(and(
+            eq(journalEntryLines.organizationId, req.activeOrg!.id),
+            inArray(journalEntryLines.journalEntryId, entries.map((entry) => entry.id)),
+          ))
+      : [];
+    const byEntry = new Map<number, typeof lines>();
+    for (const row of lines) {
+      const current = byEntry.get(row.line.journalEntryId) ?? [];
+      current.push(row);
+      byEntry.set(row.line.journalEntryId, current);
+    }
+    res.json({ entries: entries.map((entry) => ({ ...entry, lines: (byEntry.get(entry.id) ?? []).map((row) => ({ ...row.line, account: row.account })) })) });
+  } catch (error) {
+    console.error('Load journal entries failed:', error);
+    res.status(500).json({ error: 'Could not load journal entries.' });
+  }
+});
+
+router.post('/journal-entries', requireModuleAccess('payments', 'write'), requireRole(WRITE_ROLES), async (req: AuthRequest, res) => {
+  const parsed = journalSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid journal entry.', details: parsed.error.flatten() });
+    return;
+  }
+  const entryDate = new Date(parsed.data.entryDate);
+  if (Number.isNaN(entryDate.getTime())) {
+    res.status(400).json({ error: 'Enter a valid journal date.' });
+    return;
+  }
+  const validation = validateJournalLines(parsed.data.lines);
+  if (!validation.valid) {
+    res.status(400).json({ error: validation.error, totals: validation });
+    return;
+  }
+  const organizationId = req.activeOrg!.id;
+  try {
+    await ensureDefaultAccounts(organizationId);
+    const accountIds = [...new Set(parsed.data.lines.map((line) => line.accountId))];
+    const accounts = await db.select().from(chartOfAccounts)
+      .where(and(
+        eq(chartOfAccounts.organizationId, organizationId),
+        inArray(chartOfAccounts.id, accountIds),
+        eq(chartOfAccounts.isActive, true),
+      ));
+    if (accounts.length !== accountIds.length) {
+      res.status(400).json({ error: 'One or more accounts are unavailable in this workspace.' });
+      return;
+    }
+    const result = await db.transaction(async (tx) => {
+      const [created] = await tx.insert(journalEntries).values({
+        organizationId,
+        entryNumber: 'PENDING-' + Date.now() + '-' + Math.floor(Math.random() * 1_000_000),
+        entryDate,
+        description: parsed.data.description,
+        reference: parsed.data.reference,
+        currency: parsed.data.currency,
+        createdByUserId: req.authUser!.id,
+      }).returning();
+      const entryNumber = 'JE-' + entryDate.getUTCFullYear() + '-' + String(created.id).padStart(6, '0');
+      const [entry] = await tx.update(journalEntries).set({ entryNumber })
+        .where(and(eq(journalEntries.id, created.id), eq(journalEntries.organizationId, organizationId)))
+        .returning();
+      const lines = await tx.insert(journalEntryLines).values(parsed.data.lines.map((line) => ({
+        organizationId,
+        journalEntryId: entry.id,
+        accountId: line.accountId,
+        description: line.description,
+        debitCents: line.debitCents,
+        creditCents: line.creditCents,
+      }))).returning();
+      return { ...entry, lines };
+    });
+    res.status(201).json({ entry: result, totals: validation });
+  } catch (error) {
+    console.error('Post journal entry failed:', error);
+    res.status(500).json({ error: 'Could not post journal entry. No partial journal was saved.' });
+  }
+});
+
+router.get('/trial-balance', async (req: AuthRequest, res) => {
+  const asOf = parseAsOf(req.query.asOf);
+  if (req.query.asOf && !asOf) {
+    res.status(400).json({ error: 'Use an as-of date in YYYY-MM-DD format.' });
+    return;
+  }
+  try {
+    await ensureDefaultAccounts(req.activeOrg!.id);
+    const accounts = await db.select().from(chartOfAccounts)
+      .where(eq(chartOfAccounts.organizationId, req.activeOrg!.id))
+      .orderBy(asc(chartOfAccounts.code));
+    const filters = [eq(journalEntryLines.organizationId, req.activeOrg!.id)];
+    if (asOf) filters.push(lte(journalEntries.entryDate, asOf));
+    const lines = await db.select({
+      accountId: chartOfAccounts.id,
+      accountCode: chartOfAccounts.code,
+      accountName: chartOfAccounts.name,
+      accountType: chartOfAccounts.accountType,
+      normalBalance: chartOfAccounts.normalBalance,
+      currency: journalEntries.currency,
+      debitCents: journalEntryLines.debitCents,
+      creditCents: journalEntryLines.creditCents,
+    }).from(journalEntryLines)
+      .innerJoin(journalEntries, eq(journalEntryLines.journalEntryId, journalEntries.id))
+      .innerJoin(chartOfAccounts, eq(journalEntryLines.accountId, chartOfAccounts.id))
+      .where(and(...filters));
+    const result = calculateTrialBalance(lines as Parameters<typeof calculateTrialBalance>[0]);
+    res.json({ asOf: asOf?.toISOString() ?? null, accounts, ...result });
+  } catch (error) {
+    console.error('Build trial balance failed:', error);
+    res.status(500).json({ error: 'Could not build trial balance.' });
+  }
+});
+
+router.get('/ledger/:accountId', async (req: AuthRequest, res) => {
+  const accountId = Number(req.params.accountId);
+  const asOf = parseAsOf(req.query.asOf);
+  if (!Number.isSafeInteger(accountId) || accountId <= 0 || (req.query.asOf && !asOf)) {
+    res.status(400).json({ error: 'Invalid account ID or as-of date.' });
+    return;
+  }
+  try {
+    const [account] = await db.select().from(chartOfAccounts)
+      .where(and(eq(chartOfAccounts.id, accountId), eq(chartOfAccounts.organizationId, req.activeOrg!.id)))
+      .limit(1);
+    if (!account) {
+      res.status(404).json({ error: 'Account not found in this workspace.' });
+      return;
+    }
+    const filters = [
+      eq(journalEntryLines.organizationId, req.activeOrg!.id),
+      eq(journalEntryLines.accountId, accountId),
+    ];
+    if (asOf) filters.push(lte(journalEntries.entryDate, asOf));
+    const rows = await db.select({ line: journalEntryLines, entry: journalEntries })
+      .from(journalEntryLines)
+      .innerJoin(journalEntries, eq(journalEntryLines.journalEntryId, journalEntries.id))
+      .where(and(...filters))
+      .orderBy(asc(journalEntries.entryDate), asc(journalEntries.id));
+    let runningDebit = 0;
+    const ledger = rows.map(({ line, entry }) => {
+      runningDebit += line.debitCents - line.creditCents;
+      return { ...line, entryNumber: entry.entryNumber, entryDate: entry.entryDate, entryDescription: entry.description, reference: entry.reference, currency: entry.currency, runningDebitBalanceCents: runningDebit };
+    });
+    res.json({ account, ledger });
+  } catch (error) {
+    console.error('Load general ledger failed:', error);
+    res.status(500).json({ error: 'Could not load account ledger.' });
+  }
+});
+
+export default router;
