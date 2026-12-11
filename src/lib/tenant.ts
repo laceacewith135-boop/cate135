@@ -77,9 +77,10 @@ const DEFAULT_INTEGRATIONS = [
 
   {
     providerKey: 'ai_assistant',
-    displayName: 'Google Gemini AI (Gemini 4)',
+    displayName: 'Local Ollama AI',
     category: 'AI Provider',
-    status: 'CONNECTED',
+    // A local model is only connected after the user installs and starts Ollama.
+    status: 'NOT_CONNECTED',
   },
   {
     providerKey: 'twilio_sms',
