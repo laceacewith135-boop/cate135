@@ -121,10 +121,13 @@ async function buildOrganizationReport(orgId: number, range: string) {
     const expenseCents = allExpenses
       .filter((e) => e.currency === currency && inRange(e.expenseDate))
       .reduce((sum, e) => sum + e.amountCents, 0);
-    return { currency, revenueCents, expenseCents, netCents: revenueCents - expenseCents };
+    const mrrCents = allInvoices.filter((i) => i.currency === currency && i.isRecurring && i.status === 'PAID').reduce((sum, i) => sum + i.amountCents, 0);
+    return { currency, revenueCents, expenseCents, netCents: revenueCents - expenseCents, mrrCents };
   });
   const unclassifiedInvoices = allInvoices.filter((i) => !i.currency);
-  const unclassifiedPaidInvoiceCount = unclassifiedInvoices.filter((i) => i.status === 'PAID' && inRange(i.paidAt ?? i.createdAt)).length;
+  const unclassifiedPaidInvoices = unclassifiedInvoices.filter((i) => i.status === 'PAID' && inRange(i.paidAt ?? i.createdAt));
+  const unclassifiedPaidInvoiceCount = unclassifiedPaidInvoices.length;
+  const unclassifiedPaidInvoiceCents = unclassifiedPaidInvoices.reduce((sum, i) => sum + i.amountCents, 0);
 
   const industryCounts = new Map<string, { businesses: number; contacts: number; wonValueCents: number }>();
   for (const b of allBusinesses) {
@@ -192,10 +195,9 @@ async function buildOrganizationReport(orgId: number, range: string) {
         wonInRange.length + lostInRange.length > 0
           ? Math.round((wonInRange.length / (wonInRange.length + lostInRange.length)) * 100)
           : 0,
-      paidRevenueInRangeCents,
-      mrrCents,
       financeByCurrency,
       unclassifiedPaidInvoiceCount,
+      unclassifiedPaidInvoiceCents,
       appointmentsInRange: allAppointments.filter((a) => inRange(a.startsAt)).length,
       tasksCompletedInRange: allTasks.filter((t) => t.status === 'DONE' && inRange(t.completedAt))
         .length,
@@ -261,7 +263,8 @@ router.get(
         { metric: `Net After Recorded Expenses (${item.currency})`, value: (item.netCents / 100).toFixed(2) },
       ]),
       { metric: 'Paid legacy invoices without currency classification (count)', value: String(s.unclassifiedPaidInvoiceCount) },
-      { metric: 'Monthly Recurring Revenue (USD)', value: (s.mrrCents / 100).toFixed(2) },
+      ...s.financeByCurrency.map((item) => ({ metric: `Monthly Recurring Revenue (${item.currency})`, value: (item.mrrCents / 100).toFixed(2) })),
+      { metric: 'Unclassified paid invoice value (currency unknown)', value: (s.unclassifiedPaidInvoiceCents / 100).toFixed(2) },
       { metric: 'Average GBP Audit Score', value: String(s.avgGbpScore) },
       { metric: 'Total Reviews', value: String(s.totalReviews) },
       { metric: 'Average Rating', value: String(s.avgRating) },
