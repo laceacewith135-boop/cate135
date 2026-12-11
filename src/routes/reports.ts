@@ -275,7 +275,7 @@ router.get(
           ['Paid revenue', item.revenueCents / 100, item.currency],
           ['Recorded expenses', item.expenseCents / 100, item.currency],
           ['Net after recorded expenses', item.netCents / 100, item.currency],
-          ['Recurring paid invoices (not normalized MRR)', item.mrrCents / 100, item.currency],
+          ['Recurring paid invoice total (not normalized for billing interval)', item.mrrCents / 100, item.currency],
           ['Paid invoices missing payment date (excluded from period)', item.undatedPaidInvoiceCount, 'COUNT'],
           ['Value of paid invoices missing payment date', item.undatedPaidInvoiceCents / 100, item.currency],
         ]),
@@ -339,7 +339,7 @@ router.get(
         { metric: `Net After Recorded Expenses (${item.currency})`, value: (item.netCents / 100).toFixed(2) },
       ]),
       { metric: 'Paid legacy invoices without currency classification (count)', value: String(s.unclassifiedPaidInvoiceCount) },
-      ...s.financeByCurrency.map((item) => ({ metric: `Monthly Recurring Revenue (${item.currency})`, value: (item.mrrCents / 100).toFixed(2) })),
+      ...s.financeByCurrency.map((item) => ({ metric: `Recurring paid invoice total, not normalized for billing interval (${item.currency})`, value: (item.mrrCents / 100).toFixed(2) })),
       { metric: 'Unclassified paid invoice value (currency unknown)', value: (s.unclassifiedPaidInvoiceCents / 100).toFixed(2) },
       ...s.cashFlowByCurrencyMonth.flatMap((month) => (['KES', 'USD'] as const).map((currency) => ({
         metric: `Recorded cash movement ${month.month} ${currency} (inflow / outflow / net)`,
