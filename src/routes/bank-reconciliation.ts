@@ -187,6 +187,10 @@ router.post('/transactions/:id/match', requireModuleAccess('payments', 'write'),
     res.json({ transaction: updated });
   } catch (error) {
     console.error('Reconcile bank statement transaction failed:', error);
+    if (error instanceof Error && /unique|duplicate/i.test(error.message)) {
+      res.status(409).json({ error: 'That payment or expense has already been matched to another statement line.' });
+      return;
+    }
     res.status(500).json({ error: 'Could not reconcile this bank statement line.' });
   }
 });
