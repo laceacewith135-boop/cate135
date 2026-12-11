@@ -52,6 +52,18 @@ const journalSchema = z.object({
   })).min(2).max(50),
 });
 
+const customAccountSchema = z.object({
+  code: z.string().trim().regex(/^[A-Z0-9-]{3,12}$/i, 'Use 3–12 letters, numbers or hyphens for the account code.'),
+  name: z.string().trim().min(2).max(100),
+  accountType: z.enum(['ASSET', 'LIABILITY', 'EQUITY', 'REVENUE', 'EXPENSE']),
+  normalBalance: z.enum(['DEBIT', 'CREDIT']),
+}).superRefine((value, context) => {
+  const expected = ['ASSET', 'EXPENSE'].includes(value.accountType) ? 'DEBIT' : 'CREDIT';
+  if (value.normalBalance !== expected) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['normalBalance'], message: value.accountType + ' accounts must use a ' + expected.toLowerCase() + ' normal balance.' });
+  }
+});
+
 function parseAsOf(value: unknown): Date | null {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
   const date = new Date(value + 'T23:59:59.999Z');
@@ -78,6 +90,64 @@ router.get('/accounts', async (req: AuthRequest, res) => {
   } catch (error) {
     console.error('Load chart of accounts failed:', error);
     res.status(500).json({ error: 'Could not load chart of accounts.' });
+  }
+});
+
+router.post('/accounts', requireModuleAccess('payments', 'write'), requireRole(WRITE_ROLES), async (req: AuthRequest, res) => {
+  const parsed = customAccountSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid account details.', details: parsed.error.flatten() });
+    return;
+  }
+  const organizationId = req.activeOrg!.id;
+  try {
+    const [account] = await db.insert(chartOfAccounts).values({
+      organizationId,
+      code: parsed.data.code.toUpperCase(),
+      name: parsed.data.name,
+      accountType: parsed.data.accountType,
+      normalBalance: parsed.data.normalBalance,
+      isSystem: false,
+      isActive: true,
+    }).returning();
+    res.status(201).json({ account });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : '';
+    if (/unique|duplicate/i.test(message)) {
+      res.status(409).json({ error: 'That account code is already in use in this workspace.' });
+      return;
+    }
+    console.error('Create chart account failed:', error);
+    res.status(500).json({ error: 'Could not create the account.' });
+  }
+});
+
+router.patch('/accounts/:accountId', requireModuleAccess('payments', 'write'), requireRole(WRITE_ROLES), async (req: AuthRequest, res) => {
+  const accountId = Number(req.params.accountId);
+  if (!Number.isSafeInteger(accountId) || accountId <= 0 || typeof req.body?.isActive !== 'boolean') {
+    res.status(400).json({ error: 'Provide a valid account ID and active status.' });
+    return;
+  }
+  try {
+    const [existing] = await db.select().from(chartOfAccounts).where(and(
+      eq(chartOfAccounts.id, accountId),
+      eq(chartOfAccounts.organizationId, req.activeOrg!.id),
+    )).limit(1);
+    if (!existing) {
+      res.status(404).json({ error: 'Account not found in this workspace.' });
+      return;
+    }
+    if (existing.isSystem) {
+      res.status(409).json({ error: 'Standard system accounts cannot be deactivated.' });
+      return;
+    }
+    const [account] = await db.update(chartOfAccounts).set({ isActive: req.body.isActive })
+      .where(and(eq(chartOfAccounts.id, accountId), eq(chartOfAccounts.organizationId, req.activeOrg!.id)))
+      .returning();
+    res.json({ account });
+  } catch (error) {
+    console.error('Update chart account failed:', error);
+    res.status(500).json({ error: 'Could not update the account.' });
   }
 });
 
