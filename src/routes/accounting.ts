@@ -930,6 +930,89 @@ router.post('/manual-receipts', requireModuleAccess('payments', 'write'), requir
   }
 });
 
+router.get('/customer-statement', async (req: AuthRequest, res) => {
+  const businessId = typeof req.query.businessId === 'string' ? Number(req.query.businessId) : null;
+  const contactId = typeof req.query.contactId === 'string' ? Number(req.query.contactId) : null;
+  if ((businessId !== null && (!Number.isSafeInteger(businessId) || businessId <= 0)) ||
+      (contactId !== null && (!Number.isSafeInteger(contactId) || contactId <= 0)) ||
+      (businessId === null) === (contactId === null)) {
+    res.status(400).json({ error: 'Choose exactly one valid customer business or contact.' });
+    return;
+  }
+  try {
+    const organizationId = req.activeOrg!.id;
+    const customerInvoices = await db.select().from(invoices).where(and(
+      eq(invoices.organizationId, organizationId),
+      businessId !== null ? eq(invoices.businessId, businessId) : eq(invoices.contactId, contactId!),
+    )).orderBy(asc(invoices.createdAt), asc(invoices.id));
+    const business = businessId !== null
+      ? (await db.select({ name: businesses.name }).from(businesses).where(and(eq(businesses.id, businessId), eq(businesses.organizationId, organizationId))).limit(1))[0]
+      : null;
+    const contact = contactId !== null
+      ? (await db.select({ firstName: contacts.firstName, lastName: contacts.lastName, businessName: contacts.businessName }).from(contacts).where(and(eq(contacts.id, contactId), eq(contacts.organizationId, organizationId))).limit(1))[0]
+      : null;
+    if ((businessId !== null && !business) || (contactId !== null && !contact)) {
+      res.status(404).json({ error: 'Customer was not found in this workspace.' });
+      return;
+    }
+    const invoiceIds = customerInvoices.map(row => row.id);
+    const [invoiceEntries, payments] = invoiceIds.length ? await Promise.all([
+      db.select().from(journalEntries).where(and(eq(journalEntries.organizationId, organizationId), eq(journalEntries.sourceType, 'INVOICE'), inArray(journalEntries.sourceId, invoiceIds))),
+      db.select().from(paymentTransactions).where(and(eq(paymentTransactions.organizationId, organizationId), eq(paymentTransactions.status, 'SUCCESS'), inArray(paymentTransactions.invoiceId, invoiceIds))),
+    ]) : [[], []];
+    const paymentIds = payments.map(row => row.id);
+    const paymentEntries = paymentIds.length ? await db.select().from(journalEntries).where(and(
+      eq(journalEntries.organizationId, organizationId),
+      inArray(journalEntries.sourceType, ['PAYSTACK_PAYMENT', 'MANUAL_RECEIPT']),
+      inArray(journalEntries.sourceId, paymentIds),
+    )) : [];
+    const invoiceEntryById = new Map<number, string>();
+    for (const entry of invoiceEntries) if (entry.sourceId !== null) invoiceEntryById.set(entry.sourceId, entry.entryNumber);
+    const postedPaymentKeys = new Set(paymentEntries.filter(entry => entry.sourceId !== null).map(entry => entry.sourceType + ':' + entry.sourceId));
+    const lines: Array<{ date: string; type: 'INVOICE' | 'RECEIPT'; reference: string; description: string; currency: 'KES' | 'USD' | null; debitCents: number; creditCents: number; journalEntryNumber: string | null }> = [];
+    for (const invoice of customerInvoices) {
+      if (!invoiceEntryById.has(invoice.id)) continue;
+      lines.push({ date: invoice.createdAt.toISOString().slice(0, 10), type: 'INVOICE', reference: invoice.invoiceNumber, description: invoice.title, currency: invoice.currency === 'KES' || invoice.currency === 'USD' ? invoice.currency : null, debitCents: invoice.amountCents, creditCents: 0, journalEntryNumber: invoiceEntryById.get(invoice.id) ?? null });
+    }
+    let excludedUnpostedPayments = 0;
+    let excludedCurrencyMismatches = 0;
+    const invoiceById = new Map(customerInvoices.map(invoice => [invoice.id, invoice]));
+    for (const payment of payments) {
+      if (payment.invoiceId === null) continue;
+      const invoice = invoiceById.get(payment.invoiceId);
+      if (!invoice) continue;
+      const sourceType = payment.provider === 'MANUAL' ? 'MANUAL_RECEIPT' : payment.provider === 'PAYSTACK' ? 'PAYSTACK_PAYMENT' : null;
+      if (!sourceType || !postedPaymentKeys.has(sourceType + ':' + payment.id)) { excludedUnpostedPayments++; continue; }
+      if (!invoice.currency || payment.currency !== invoice.currency) { excludedCurrencyMismatches++; continue; }
+      const journal = paymentEntries.find(entry => entry.sourceType === sourceType && entry.sourceId === payment.id);
+      lines.push({ date: payment.createdAt.toISOString().slice(0, 10), type: 'RECEIPT', reference: payment.reference, description: 'Payment received for ' + invoice.invoiceNumber, currency: payment.currency === 'KES' || payment.currency === 'USD' ? payment.currency : null, debitCents: 0, creditCents: payment.amountCents, journalEntryNumber: journal?.entryNumber ?? null });
+    }
+    lines.sort((a, b) => a.date.localeCompare(b.date) || (a.type === b.type ? a.reference.localeCompare(b.reference) : a.type === 'INVOICE' ? -1 : 1));
+    const running = { KES: 0, USD: 0 };
+    const statementLines = lines.map(line => {
+      const currency = line.currency;
+      const balanceCents = currency ? (running[currency] += line.debitCents - line.creditCents) : null;
+      return { ...line, balanceCents };
+    });
+    res.json({
+      customerName: business?.name ?? (contact ? [contact.firstName, contact.lastName].filter(Boolean).join(' ') : 'Customer'),
+      generatedAt: new Date().toISOString(),
+      lines: statementLines,
+      totals: {
+        KES: { invoicedCents: lines.filter(line => line.currency === 'KES').reduce((sum, line) => sum + line.debitCents, 0), receivedCents: lines.filter(line => line.currency === 'KES').reduce((sum, line) => sum + line.creditCents, 0), balanceCents: running.KES },
+        USD: { invoicedCents: lines.filter(line => line.currency === 'USD').reduce((sum, line) => sum + line.debitCents, 0), receivedCents: lines.filter(line => line.currency === 'USD').reduce((sum, line) => sum + line.creditCents, 0), balanceCents: running.USD },
+      },
+      excludedUnpostedPayments,
+      excludedCurrencyMismatches,
+      unclassifiedInvoices: customerInvoices.filter(invoice => invoiceEntryById.has(invoice.id) && !invoice.currency).length,
+      basis: 'posted-invoices-and-successful-matching-currency-payments',
+    });
+  } catch (error) {
+    console.error('Build customer statement failed:', error);
+    res.status(500).json({ error: 'Could not build this customer statement.' });
+  }
+});
+
 router.get('/receivables-aging', async (req: AuthRequest, res) => {
   try {
     const organizationId=req.activeOrg!.id;
