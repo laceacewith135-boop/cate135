@@ -6,6 +6,7 @@ import { chartOfAccounts, expenses, invoices, journalEntries, journalEntryLines,
 import { calculateTrialBalance, validateJournalLines } from '../lib/general-ledger.ts';
 import { buildBalanceSheet, buildCashFlowStatement, buildIncomeStatement, type CashFlowJournalLine, type FinancialStatementLine } from '../lib/financial-statements.ts';
 import { getExpensePostingAccounts } from '../lib/expense-posting.ts';
+import { validateManualReceipt } from '../lib/manual-receipts.ts';
 import {
   type AuthRequest,
   requireAuth,
@@ -483,6 +484,144 @@ router.post('/journal-entries/post-payment/:transactionId', requireModuleAccess(
   } catch (error) {
     console.error('Post Paystack payment to ledger failed:', error);
     res.status(500).json({ error: 'Could not post this payment to the ledger. No partial journal was saved.' });
+  }
+});
+
+
+const manualReceiptSchema = z.object({
+  invoiceId: z.number().int().positive(),
+  amountCents: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+  currency: z.enum(['KES', 'USD']),
+  reference: z.string().trim().min(2).max(100),
+  method: z.enum(['CASH', 'BANK_TRANSFER', 'CARD', 'MOBILE_MONEY']),
+  receivedAt: z.string().regex(/^\\d{4}-\\d{2}-\\d{2}$/),
+  notes: z.string().max(500).optional().default(''),
+});
+
+router.post('/manual-receipts', requireModuleAccess('payments', 'write'), requireRole(WRITE_ROLES), async (req: AuthRequest, res) => {
+  const parsed = manualReceiptSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Enter a valid invoice, amount, currency, receipt reference, method and date.' });
+    return;
+  }
+  const input = parsed.data;
+  const receivedAt = new Date(input.receivedAt + 'T12:00:00.000Z');
+  if (receivedAt.toISOString().slice(0, 10) !== input.receivedAt) {
+    res.status(400).json({ error: 'Enter a valid receipt date.' });
+    return;
+  }
+  const organizationId = req.activeOrg!.id;
+  try {
+    const [invoice] = await db.select().from(invoices).where(and(
+      eq(invoices.id, input.invoiceId), eq(invoices.organizationId, organizationId),
+    )).limit(1);
+    if (!invoice) {
+      res.status(404).json({ error: 'Invoice not found in this workspace.' });
+      return;
+    }
+    if (['DRAFT', 'VOID', 'PAID'].includes(invoice.status)) {
+      res.status(409).json({ error: 'Only issued invoices with an outstanding balance can receive a payment.' });
+      return;
+    }
+    const [invoiceEntry] = await db.select().from(journalEntries).where(and(
+      eq(journalEntries.organizationId, organizationId),
+      eq(journalEntries.sourceType, 'INVOICE'),
+      eq(journalEntries.sourceId, invoice.id),
+    )).limit(1);
+    if (!invoiceEntry) {
+      res.status(409).json({ error: 'Post this invoice to Accounts Receivable before recording a receipt.' });
+      return;
+    }
+    const priorReceipts = await db.select().from(paymentTransactions).where(and(
+      eq(paymentTransactions.organizationId, organizationId),
+      eq(paymentTransactions.invoiceId, invoice.id),
+      eq(paymentTransactions.status, 'SUCCESS'),
+    ));
+    const alreadyReceivedCents = priorReceipts.reduce((sum, receipt) => sum + receipt.amountCents, 0);
+    const validation = validateManualReceipt({
+      amountCents: input.amountCents,
+      currency: input.currency,
+      invoiceAmountCents: invoice.amountCents,
+      alreadyReceivedCents,
+      invoiceCurrency: invoice.currency,
+      method: input.method,
+    });
+    if (!validation.valid) {
+      res.status(409).json({ error: validation.error });
+      return;
+    }
+    await ensureDefaultAccounts(organizationId);
+    const accounts = await db.select().from(chartOfAccounts).where(and(
+      eq(chartOfAccounts.organizationId, organizationId),
+      inArray(chartOfAccounts.code, ['1000', '1010', '1100']),
+      eq(chartOfAccounts.isActive, true),
+    ));
+    const cashOrBank = accounts.find((account) => account.code === (input.method === 'CASH' ? '1000' : '1010'));
+    const receivable = accounts.find((account) => account.code === '1100');
+    if (!cashOrBank || !receivable) {
+      res.status(409).json({ error: 'Cash/Bank or Accounts Receivable account is unavailable or inactive.' });
+      return;
+    }
+    const [duplicateReference] = await db.select({ id: paymentTransactions.id }).from(paymentTransactions).where(and(
+      eq(paymentTransactions.organizationId, organizationId),
+      eq(paymentTransactions.reference, input.reference),
+    )).limit(1);
+    if (duplicateReference) {
+      res.status(409).json({ error: 'This receipt reference already exists in this workspace.' });
+      return;
+    }
+    const created = await db.transaction(async (tx) => {
+      const [receipt] = await tx.insert(paymentTransactions).values({
+        organizationId,
+        invoiceId: invoice.id,
+        businessId: invoice.businessId,
+        contactId: invoice.contactId,
+        provider: 'MANUAL',
+        reference: input.reference,
+        amountCents: input.amountCents,
+        currency: input.currency,
+        channel: input.method,
+        status: 'SUCCESS',
+        customerEmail: '',
+        metadata: { notes: input.notes, receivedAt: input.receivedAt, recordedBy: req.authUser!.id },
+        createdAt: receivedAt,
+        updatedAt: new Date(),
+      }).onConflictDoNothing().returning();
+      if (!receipt) throw new Error('RECEIPT_REFERENCE_CONFLICT');
+      const [entry] = await tx.insert(journalEntries).values({
+        organizationId,
+        entryNumber: 'PENDING-' + Date.now() + '-MAN-' + receipt.id,
+        entryDate: receivedAt,
+        description: 'Manual receipt for invoice ' + invoice.invoiceNumber,
+        reference: input.reference,
+        currency: input.currency,
+        sourceType: 'MANUAL_RECEIPT',
+        sourceId: receipt.id,
+        createdByUserId: req.authUser!.id,
+      }).onConflictDoNothing().returning();
+      if (!entry) throw new Error('RECEIPT_JOURNAL_CONFLICT');
+      const entryNumber = 'JE-' + receivedAt.getUTCFullYear() + '-' + String(entry.id).padStart(6, '0');
+      const [numbered] = await tx.update(journalEntries).set({ entryNumber }).where(and(
+        eq(journalEntries.id, entry.id), eq(journalEntries.organizationId, organizationId),
+      )).returning();
+      const lines = await tx.insert(journalEntryLines).values([
+        { organizationId, journalEntryId: numbered.id, accountId: cashOrBank.id, description: input.method + ' receipt · ' + input.reference, debitCents: input.amountCents, creditCents: 0 },
+        { organizationId, journalEntryId: numbered.id, accountId: receivable.id, description: 'Apply to invoice ' + invoice.invoiceNumber, debitCents: 0, creditCents: input.amountCents },
+      ]).returning();
+      await tx.update(invoices).set({
+        status: validation.invoiceStatus,
+        paidAt: validation.invoiceStatus === 'PAID' ? receivedAt : null,
+      }).where(and(eq(invoices.id, invoice.id), eq(invoices.organizationId, organizationId)));
+      return { receipt, entry: { ...numbered, lines }, remainingCents: validation.remainingCents, invoiceStatus: validation.invoiceStatus };
+    });
+    res.status(201).json(created);
+  } catch (error) {
+    if (error instanceof Error && error.message === 'RECEIPT_REFERENCE_CONFLICT') {
+      res.status(409).json({ error: 'This receipt reference already exists. Use a unique receipt number.' });
+      return;
+    }
+    console.error('Record manual receipt failed:', error);
+    res.status(500).json({ error: 'Could not record this receipt. No partial receipt or journal was saved.' });
   }
 });
 
