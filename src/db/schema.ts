@@ -312,6 +312,24 @@ export const creditNotes = pgTable('credit_notes', {
   uniqueIndex('credit_notes_org_number_idx').on(table.organizationId, table.creditNoteNumber),
 ]);
 
+export const customerRefunds = pgTable('customer_refunds', {
+  id: serial('id').primaryKey(),
+  organizationId: integer('organization_id').references(() => organizations.id, { onDelete: 'cascade' }).notNull(),
+  invoiceId: integer('invoice_id').references(() => invoices.id, { onDelete: 'restrict' }).notNull(),
+  creditNoteId: integer('credit_note_id').references(() => creditNotes.id, { onDelete: 'restrict' }).notNull(),
+  refundNumber: text('refund_number').notNull(),
+  reason: text('reason').notNull(),
+  amountCents: integer('amount_cents').notNull(),
+  currency: text('currency').notNull(),
+  method: text('method').notNull(),
+  reference: text('reference').notNull().default(''),
+  refundDate: timestamp('refund_date').notNull(),
+  createdByUserId: integer('created_by_user_id').references(() => users.id, { onDelete: 'set null' }),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+}, (table) => [
+  uniqueIndex('customer_refunds_org_number_idx').on(table.organizationId, table.refundNumber),
+]);
+
 export const expenses = pgTable(
   'expenses',
   {
