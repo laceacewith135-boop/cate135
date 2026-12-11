@@ -77,6 +77,14 @@ The existing application has a broad set of agency modules and is being improved
 
 **Verification still required:** Confirm npm dependency installation succeeds on CI and Windows.
 
+### P1 — New workspaces falsely reported cloud AI as connected
+
+**File:** `src/lib/tenant.ts`
+
+**Finding:** The default integration seed labelled Google Gemini as connected even though the AI implementation was changed to local Ollama. This could mislead users into believing an AI provider was ready before any local service was configured.
+
+**Branch change:** Renamed the seeded provider to Local Ollama AI and changed its initial state to `NOT_CONNECTED`. The application must report connection only after the local Ollama service and selected model are detected.
+
 ### P1 — Local database backups must not be committed
 
 **File:** `.gitignore`
@@ -111,4 +119,9 @@ The existing application has a broad set of agency modules and is being improved
 
 ## Verification statement
 
-**No test suite, build, Windows PowerShell script, live Ollama request, or backup/restore drill has yet completed successfully as part of these GitHub edits.** The changes are committed but not yet release-verified. Static code inspection is not a substitute for runtime testing or a security assessment.
+- GitHub Actions dependency installation completed successfully on the Linux verification job.
+- The automated test step was still running at the last check; type-check and frontend build had not started.
+- A Windows CI job has now been added to parse all PowerShell scripts and exercise the backup/restore round-trip against disposable test data. Its result is pending.
+- No live Ollama request or real-user database recovery drill has been completed.
+
+**The branch is not yet release-verified.** Static inspection and CI setup are not a substitute for testing against a real local installation or a security assessment.
