@@ -221,7 +221,7 @@ The existing application has a broad set of agency modules and is being improved
 
 **Implemented:** Added an Expenses tab to the existing Payments & Invoices workspace. Authorized managers can record expenses with description, category, amount, currency (USD/KES), date, payment method, vendor, reference and notes. The screen loads organization-scoped expense records and displays the original currency for each amount. Managers can delete records; ordinary users can view the ledger if their module permission allows it.
 
-**Important limitations:** Editing expenses is supported by the API but not yet exposed in the UI. Receipt attachments, approval workflows, exports, period summaries, profit-and-loss and cash-flow statements are not yet implemented. The expense reference is intentionally not unique because blank references are valid and can repeat.
+**Important limitations:** Editing expenses is supported by the API but not yet exposed in the UI. Receipt attachments, approval workflows, dedicated export/print layouts, and full period-close controls are not yet implemented. Profit-and-loss, balance sheet and cash-flow views now exist in the General Ledger reporting screen and use posted journals only. The expense reference is intentionally not unique because blank references are valid and can repeat.
 
 **Verification:** UI and API code committed. GitHub Actions runs are still queued, so TypeScript, build, database migration and browser interaction have not yet been verified.
 
@@ -289,7 +289,7 @@ The existing application has a broad set of agency modules and is being improved
 - Database constraints enforce allowed account types, allowed normal balances, currency values, and valid debit/credit line shapes. Organization-scoped queries guard chart, entry, line, and ledger access.
 - Added unit tests for balanced/unbalanced journals, invalid lines, amount safety, and currency-separated trial balances.
 
-**Current scope and accounting controls:** This is a manual double-entry foundation, not yet an automated posting engine. Existing invoices, Paystack payments, expenses, and bank matches are not automatically journalized, so the trial balance only reflects journal entries explicitly posted by an authorized user. No opening balances are imported or inferred. Users must enter opening balances with a balanced journal and appropriate supporting records. There is not yet a custom-account editor, period locking, approvals, tax handling, bank-to-ledger auto-posting, financial statements, or reversal workflow UI. The API is append-only and a reversing entry can be posted manually, but reversal linkage is not yet tracked.
+**Current scope and accounting controls:** The system now supports manual balanced journals plus explicit posting of recorded expenses, issued invoices, and verified successful Paystack payments. Income Statement, Balance Sheet and Cash Flow Statement reports are built from posted journals only. No historic invoices, payments, expenses or opening balances are automatically imported or inferred; users must explicitly post supported source records and enter opening balances with a balanced journal and appropriate supporting records. There is not yet a custom-account editor, period locking, approvals, tax handling, bank-statement-to-ledger auto-posting, reversal linkage, credit notes, refunds or statutory report configuration. A reversing entry can be posted manually.
 
 ## Controlled expense-to-ledger posting
 
