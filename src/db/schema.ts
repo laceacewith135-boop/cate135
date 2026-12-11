@@ -357,6 +357,53 @@ export const bankStatementTransactions = pgTable(
   ],
 );
 
+export const chartOfAccounts = pgTable(
+  'chart_of_accounts',
+  {
+    id: serial('id').primaryKey(),
+    organizationId: integer('organization_id').references(() => organizations.id, { onDelete: 'cascade' }).notNull(),
+    code: text('code').notNull(),
+    name: text('name').notNull(),
+    accountType: text('account_type').notNull(),
+    normalBalance: text('normal_balance').notNull(),
+    isSystem: boolean('is_system').notNull().default(true),
+    isActive: boolean('is_active').notNull().default(true),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (table) => [uniqueIndex('chart_accounts_org_code_idx').on(table.organizationId, table.code)],
+);
+
+export const journalEntries = pgTable(
+  'journal_entries',
+  {
+    id: serial('id').primaryKey(),
+    organizationId: integer('organization_id').references(() => organizations.id, { onDelete: 'cascade' }).notNull(),
+    entryNumber: text('entry_number').notNull(),
+    entryDate: timestamp('entry_date').notNull(),
+    description: text('description').notNull(),
+    reference: text('reference').notNull().default(''),
+    currency: text('currency').notNull(),
+    createdByUserId: integer('created_by_user_id').references(() => users.id, { onDelete: 'set null' }),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [uniqueIndex('journal_entries_org_number_idx').on(table.organizationId, table.entryNumber)],
+);
+
+export const journalEntryLines = pgTable(
+  'journal_entry_lines',
+  {
+    id: serial('id').primaryKey(),
+    organizationId: integer('organization_id').references(() => organizations.id, { onDelete: 'cascade' }).notNull(),
+    journalEntryId: integer('journal_entry_id').references(() => journalEntries.id, { onDelete: 'cascade' }).notNull(),
+    accountId: integer('account_id').references(() => chartOfAccounts.id, { onDelete: 'restrict' }).notNull(),
+    description: text('description').notNull().default(''),
+    debitCents: integer('debit_cents').notNull().default(0),
+    creditCents: integer('credit_cents').notNull().default(0),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+);
+
 export const emailTemplates = pgTable('email_templates', {
   id: serial('id').primaryKey(),
   organizationId: integer('organization_id')
