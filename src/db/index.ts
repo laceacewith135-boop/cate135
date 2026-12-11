@@ -119,6 +119,7 @@ export async function initDbSchema(): Promise<void> {
       ALTER TABLE ai_conversations ALTER COLUMN model SET DEFAULT 'qwen3:1.7b';
       ALTER TABLE ai_messages ALTER COLUMN model SET DEFAULT 'qwen3:1.7b';
       ALTER TABLE ai_runs ALTER COLUMN model SET DEFAULT 'qwen3:1.7b';
+      ALTER TABLE ai_runs ALTER COLUMN provider SET DEFAULT 'OLLAMA';
     `);
 
     // Ensure multi-tenant and lookup indexes exist on both PGlite and PostgreSQL
