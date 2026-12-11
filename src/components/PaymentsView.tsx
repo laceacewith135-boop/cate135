@@ -41,7 +41,7 @@ interface ExpenseRow {
   vendor: string; reference: string; notes: string; postedJournalEntryNumber?: string | null;
 }
 
-interface ChartAccountRow { id: number; code: string; name: string; accountType: string; normalBalance: string; isActive: boolean; }
+interface ChartAccountRow { id: number; code: string; name: string; accountType: string; normalBalance: string; isActive: boolean; isSystem?: boolean; }
 interface TrialBalanceRow { accountId: number; accountCode: string; accountName: string; accountType: string; currency: 'USD' | 'KES'; debitCents: number; creditCents: number; debitBalanceCents: number; creditBalanceCents: number; }
 interface TrialBalanceCurrency { currency: 'USD' | 'KES'; totalDebitCents: number; totalCreditCents: number; isBalanced: boolean; }
 interface StatementRow { accountId: number; accountCode: string; accountName: string; amountCents: number; }
@@ -144,6 +144,9 @@ export function PaymentsView({ activeOrg, activeRole, onNotify }: PaymentsViewPr
   const [data, setData] = useState<PaymentsPayload | null>(null);
   const [expenses, setExpenses] = useState<ExpenseRow[]>([]);
   const [chartAccounts, setChartAccounts] = useState<ChartAccountRow[]>([]);
+  const [customAccountSaving, setCustomAccountSaving] = useState(false);
+  const [customAccountForm, setCustomAccountForm] = useState({ code: '', name: '', accountType: 'EXPENSE' as 'ASSET' | 'LIABILITY' | 'EQUITY' | 'REVENUE' | 'EXPENSE' });
+
   const [journalEntries, setJournalEntries] = useState<JournalEntryRow[]>([]);
   const [trialBalance, setTrialBalance] = useState<{ rows: TrialBalanceRow[]; currencies: TrialBalanceCurrency[] }>({ rows: [], currencies: [] });
   const [accountingLoading, setAccountingLoading] = useState(false);
@@ -309,6 +312,32 @@ export function PaymentsView({ activeOrg, activeRole, onNotify }: PaymentsViewPr
   useEffect(() => {
     if (tab === 'statements') loadFinancialStatements();
   }, [tab, loadFinancialStatements]);
+
+  async function saveCustomAccount(event: FormEvent) {
+    event.preventDefault();
+    setCustomAccountSaving(true);
+    const normalBalance = ['ASSET', 'EXPENSE'].includes(customAccountForm.accountType) ? 'DEBIT' : 'CREDIT';
+    try {
+      await apiRequest('/api/accounting/accounts', { method: 'POST', body: JSON.stringify({ ...customAccountForm, code: customAccountForm.code.trim().toUpperCase(), normalBalance }) });
+      setCustomAccountForm({ code: '', name: '', accountType: 'EXPENSE' });
+      await loadAccounting();
+      onNotify('Custom account created.', 'success');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Could not create account.', 'error');
+    } finally {
+      setCustomAccountSaving(false);
+    }
+  }
+
+  async function setCustomAccountActive(account: ChartAccountRow, isActive: boolean) {
+    try {
+      await apiRequest('/api/accounting/accounts/' + account.id, { method: 'PATCH', body: JSON.stringify({ isActive }) });
+      await loadAccounting();
+      onNotify(isActive ? 'Account reactivated.' : 'Account deactivated. Existing ledger history is preserved.', 'success');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Could not update account.', 'error');
+    }
+  }
 
   async function saveJournalEntry(event: FormEvent) {
     event.preventDefault();
@@ -938,7 +967,14 @@ export function PaymentsView({ activeOrg, activeRole, onNotify }: PaymentsViewPr
             <div className="px-4 py-3 border-b"><h3 className="text-sm font-semibold text-slate-900">Recent Journal Entries</h3><p className="text-xs text-slate-500 mt-1">Posted entries are permanent. Corrections should be made with a new reversing entry.</p></div>
             {journalEntries.length===0?<p className="p-8 text-center text-xs text-slate-500">No posted journal entries yet.</p>:<div className="divide-y divide-slate-100">{journalEntries.map(entry=><details key={entry.id} className="p-3"><summary className="cursor-pointer flex flex-wrap items-center justify-between gap-2 text-xs"><span><strong className="text-slate-900">{entry.entryNumber}</strong> · {formatDate(entry.entryDate)} · {entry.description}</span><span className="font-semibold">{entry.currency} · {formatCurrency(entry.lines.reduce((sum,line)=>sum+line.debitCents,0),entry.currency)}</span></summary><div className="mt-3 overflow-x-auto"><table className="w-full text-left text-[11px]"><thead><tr className="text-slate-500"><th className="py-1">Account</th><th className="py-1 text-right">Debit</th><th className="py-1 text-right">Credit</th></tr></thead><tbody>{entry.lines.map(line=><tr key={line.id} className="border-t"><td className="py-2">{line.account.code} · {line.account.name}</td><td className="py-2 text-right">{line.debitCents?formatCurrency(line.debitCents,entry.currency):'—'}</td><td className="py-2 text-right">{line.creditCents?formatCurrency(line.creditCents,entry.currency):'—'}</td></tr>)}</tbody></table></div></details>)}</div>}
           </div>
-          <div className="bg-white border border-slate-200 rounded-xl p-4"><h3 className="text-sm font-semibold text-slate-900">Chart of Accounts</h3><p className="text-xs text-slate-500 mt-1">Standard accounts are created automatically for this workspace. Invoice issuance, verified Paystack receipts and recorded expenses can be posted explicitly; custom account editing and bank-specific settlement mapping remain future work.</p><div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 mt-3">{chartAccounts.map(account=><div key={account.id} className="rounded border border-slate-100 p-2"><div className="text-xs font-semibold">{account.code} · {account.name}</div><div className="text-[10px] text-slate-500">{account.accountType} · Normal {account.normalBalance.toLowerCase()}</div></div>)}</div></div>
+          <div className="bg-white border border-slate-200 rounded-xl p-4"><h3 className="text-sm font-semibold text-slate-900">Chart of Accounts</h3><p className="text-xs text-slate-500 mt-1">Standard accounts are protected. Add workspace-specific accounts when needed; deactivation preserves all existing journal history.</p>
+            {canManage && <form onSubmit={saveCustomAccount} className="grid grid-cols-1 sm:grid-cols-4 gap-2 mt-3 p-3 rounded-lg bg-slate-50">
+              <label className="text-[11px] text-slate-600">Code<input required minLength={3} maxLength={12} pattern="[A-Za-z0-9-]+" value={customAccountForm.code} onChange={e=>setCustomAccountForm(prev=>({...prev,code:e.target.value}))} placeholder="e.g. 1150" className="block mt-1 w-full h-9 px-2 border rounded text-xs text-slate-900"/></label>
+              <label className="text-[11px] text-slate-600">Account name<input required minLength={2} maxLength={100} value={customAccountForm.name} onChange={e=>setCustomAccountForm(prev=>({...prev,name:e.target.value}))} placeholder="e.g. Prepaid Expenses" className="block mt-1 w-full h-9 px-2 border rounded text-xs text-slate-900"/></label>
+              <label className="text-[11px] text-slate-600">Account type<select value={customAccountForm.accountType} onChange={e=>setCustomAccountForm(prev=>({...prev,accountType:e.target.value as typeof prev.accountType}))} className="block mt-1 w-full h-9 px-2 border rounded text-xs text-slate-900"><option value="ASSET">Asset</option><option value="LIABILITY">Liability</option><option value="EQUITY">Equity</option><option value="REVENUE">Revenue</option><option value="EXPENSE">Expense</option></select></label>
+              <div className="flex items-end"><button type="submit" disabled={customAccountSaving} className="h-9 w-full rounded-lg bg-slate-900 text-white text-xs font-semibold disabled:opacity-50">{customAccountSaving?'Saving…':'Add account'}</button></div>
+            </form>}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 mt-3">{chartAccounts.map(account=><div key={account.id} className="rounded border border-slate-100 p-2 flex items-start justify-between gap-2"><div><div className="text-xs font-semibold">{account.code} · {account.name}</div><div className="text-[10px] text-slate-500">{account.accountType} · Normal {account.normalBalance.toLowerCase()} · {account.isActive?'Active':'Inactive'}</div></div>{canManage&&!account.isSystem&&<button type="button" onClick={()=>setCustomAccountActive(account,!account.isActive)} className="text-[10px] text-indigo-700 hover:underline">{account.isActive?'Deactivate':'Reactivate'}</button>}</div>)}</div></div>
         </section>
       ) : tab === 'invoices' ? (
         <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
