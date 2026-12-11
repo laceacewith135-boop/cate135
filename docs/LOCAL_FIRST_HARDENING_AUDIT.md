@@ -153,3 +153,26 @@ The existing application has a broad set of agency modules and is being improved
 - No live Ollama request or real-user database recovery drill has been completed.
 
 **The branch is not yet release-verified.** Static inspection and CI setup are not a substitute for testing against a real local installation or a security assessment.
+
+
+### P1 — Workspace creation bypassed the first-owner restriction
+
+**File:** `src/routes/organizations.ts`
+
+**Finding:** The authenticated `POST /organizations` endpoint allowed any signed-in account to create an organization and automatically receive the `OWNER` role. This bypassed the first-owner-only registration policy.
+
+**Branch change:** Workspace creation now requires the signed-in user to already hold an owner-level membership in at least one organization. First-owner bootstrap remains exclusively in the registration flow. Non-owner accounts receive HTTP 403.
+
+**Verification still required:** Add route-level tests proving a non-owner cannot create a workspace and an existing owner can create one. Confirm any legitimate agency multi-workspace workflow remains intact.
+
+### P1 — Paystack settlement did not verify exact transaction details
+
+**Files:** `src/routes/payments.ts`, `src/lib/paystack.ts`
+
+**Finding:** A successful Paystack verification callback could mark an invoice paid without comparing the verified reference, amount and currency with the locally initialized transaction. The webhook checked only that the amount was at least the invoice amount and did not compare currency. Invoice updates also lacked an explicit organization predicate.
+
+**Branch change:** Added a shared exact-match validator for Paystack transaction reference, amount (in minor units) and currency. Both signed success webhooks and server-side verification callbacks now require an exact match before settlement. Mismatched webhook events are rejected before idempotency receipts are stored. Invoice settlement updates include the transaction's organization ID. A callback without a matching transaction in the active workspace now returns 404.
+
+**Tests added:** `tests/paystack.test.ts` covers exact matches, case-normalized currency, under/overpayment, wrong currency, wrong reference and non-integer amounts.
+
+**Verification still required:** Run the full test suite and exercise Paystack test-mode success, failure, duplicate webhook and mismatched amount/currency cases against a sandbox account. Verify raw-body signature handling with the actual Express middleware.
