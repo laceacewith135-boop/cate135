@@ -287,6 +287,8 @@ export const invoices = pgTable('invoices', {
   invoiceNumber: text('invoice_number').notNull(),
   title: text('title').notNull(),
   amountCents: integer('amount_cents').notNull().default(0),
+  // Nullable only for legacy invoices; new invoices must explicitly choose a currency.
+  currency: text('currency'),
   isRecurring: boolean('is_recurring').notNull().default(false),
   status: text('status').notNull().default('SENT'),
   dueAt: timestamp('due_at'),
