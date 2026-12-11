@@ -33,6 +33,12 @@ interface InvoiceRow {
   createdAt: string;
 }
 
+interface ExpenseRow {
+  id: number; description: string; category: string; amountCents: number;
+  currency: 'USD' | 'KES'; expenseDate: string; paymentMethod: string;
+  vendor: string; reference: string; notes: string;
+}
+
 interface PackageRow {
   id: number;
   name: string;
@@ -109,10 +115,19 @@ function formatDate(iso: string | null): string {
 }
 
 export function PaymentsView({ activeOrg, activeRole, onNotify }: PaymentsViewProps) {
-  const [tab, setTab] = useState<'invoices' | 'packages' | 'transactions'>('invoices');
+  const [tab, setTab] = useState<'invoices' | 'packages' | 'transactions' | 'expenses'>('invoices');
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
   const [loading, setLoading] = useState(true);
   const [data, setData] = useState<PaymentsPayload | null>(null);
+  const [expenses, setExpenses] = useState<ExpenseRow[]>([]);
+  const [expensesLoading, setExpensesLoading] = useState(false);
+  const [expenseFormOpen, setExpenseFormOpen] = useState(false);
+  const [expenseSaving, setExpenseSaving] = useState(false);
+  const [expenseForm, setExpenseForm] = useState({
+    description: '', category: 'OTHER', amount: '', currency: 'KES' as 'USD' | 'KES',
+    expenseDate: new Date().toISOString().slice(0, 10), paymentMethod: 'BANK_TRANSFER',
+    vendor: '', reference: '', notes: '',
+  });
 
   const [invoiceModalOpen, setInvoiceModalOpen] = useState(false);
   const [pkgModalOpen, setPkgModalOpen] = useState(false);
@@ -169,6 +184,57 @@ export function PaymentsView({ activeOrg, activeRole, onNotify }: PaymentsViewPr
   useEffect(() => {
     loadPayments();
   }, [loadPayments]);
+
+  const loadExpenses = useCallback(async () => {
+    setExpensesLoading(true);
+    try {
+      const result = await apiRequest<{ expenses: ExpenseRow[] }>('/api/expenses');
+      setExpenses(result.expenses);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Could not load expenses.', 'error');
+    } finally {
+      setExpensesLoading(false);
+    }
+  }, [activeOrg.id, onNotify]);
+
+  useEffect(() => {
+    if (tab === 'expenses') loadExpenses();
+  }, [tab, loadExpenses]);
+
+  async function saveExpense(event: FormEvent) {
+    event.preventDefault();
+    const amount = Number(expenseForm.amount);
+    if (!Number.isFinite(amount) || amount <= 0) {
+      onNotify('Enter a valid positive expense amount.', 'error');
+      return;
+    }
+    setExpenseSaving(true);
+    try {
+      const expenseDate = new Date(expenseForm.expenseDate + 'T12:00:00.000Z').toISOString();
+      await apiRequest('/api/expenses', { method: 'POST', body: JSON.stringify({
+        ...expenseForm, amountCents: Math.round(amount * 100), expenseDate,
+      }) });
+      setExpenseFormOpen(false);
+      setExpenseForm({ description: '', category: 'OTHER', amount: '', currency: 'KES', expenseDate: new Date().toISOString().slice(0, 10), paymentMethod: 'BANK_TRANSFER', vendor: '', reference: '', notes: '' });
+      await loadExpenses();
+      onNotify('Expense recorded.', 'success');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Could not save expense.', 'error');
+    } finally {
+      setExpenseSaving(false);
+    }
+  }
+
+  async function deleteExpense(id: number) {
+    if (!window.confirm('Delete this expense record?')) return;
+    try {
+      await apiRequest('/api/expenses/' + id, { method: 'DELETE' });
+      await loadExpenses();
+      onNotify('Expense deleted.', 'success');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Could not delete expense.', 'error');
+    }
+  }
 
   function applyPackagePreset(pkgIdStr: string) {
     setInvForm((prev) => {
@@ -374,6 +440,7 @@ export function PaymentsView({ activeOrg, activeRole, onNotify }: PaymentsViewPr
                 { value: 'invoices', label: 'Invoices' },
                 { value: 'transactions', label: 'Transactions' },
                 { value: 'packages', label: 'Service Packages' },
+                { value: 'expenses', label: 'Expenses' },
               ]}
             />
 
@@ -388,6 +455,9 @@ export function PaymentsView({ activeOrg, activeRole, onNotify }: PaymentsViewPr
               </button>
             )}
 
+            {tab === 'expenses' && canManage && (
+              <button type="button" onClick={() => setExpenseFormOpen(true)} className="h-9 px-3.5 rounded-lg bg-blue-600 text-white text-xs font-semibold"><Plus className="w-3.5 h-3.5 inline mr-1" />Record Expense</button>
+            )}
             {tab === 'packages' && canManage && (
               <>
                 <button
@@ -586,6 +656,31 @@ export function PaymentsView({ activeOrg, activeRole, onNotify }: PaymentsViewPr
                 </tbody>
               </table>
             </div>
+          )}
+        </section>
+
+      ) : tab === 'expenses' ? (
+        <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+          <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between">
+            <div><h2 className="text-sm font-semibold text-slate-900">Expense Ledger</h2><p className="text-xs text-slate-500 mt-1">USD and KES are kept separate; no exchange-rate conversion is applied.</p></div>
+            <button type="button" onClick={loadExpenses} className="text-xs text-blue-700">Refresh</button>
+          </div>
+          {expenseFormOpen && canManage && (
+            <form onSubmit={saveExpense} className="p-4 border-b border-slate-200 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+              <input required minLength={2} maxLength={180} placeholder="Expense description" value={expenseForm.description} onChange={e=>setExpenseForm({...expenseForm,description:e.target.value})} className="h-9 px-3 rounded-lg border border-slate-300 text-xs" />
+              <select value={expenseForm.category} onChange={e=>setExpenseForm({...expenseForm,category:e.target.value})} className="h-9 px-3 rounded-lg border border-slate-300 text-xs">{['ADVERTISING','SOFTWARE','PAYROLL','CONTRACTORS','TRAVEL','OFFICE','EQUIPMENT','TAXES','FEES','OTHER'].map(v=><option key={v}>{v}</option>)}</select>
+              <input required type="number" min="0.01" step="0.01" placeholder="Amount" value={expenseForm.amount} onChange={e=>setExpenseForm({...expenseForm,amount:e.target.value})} className="h-9 px-3 rounded-lg border border-slate-300 text-xs" />
+              <select value={expenseForm.currency} onChange={e=>setExpenseForm({...expenseForm,currency:e.target.value as 'USD'|'KES'})} className="h-9 px-3 rounded-lg border border-slate-300 text-xs"><option value="KES">KES</option><option value="USD">USD</option></select>
+              <input required type="date" value={expenseForm.expenseDate} onChange={e=>setExpenseForm({...expenseForm,expenseDate:e.target.value})} className="h-9 px-3 rounded-lg border border-slate-300 text-xs" />
+              <select value={expenseForm.paymentMethod} onChange={e=>setExpenseForm({...expenseForm,paymentMethod:e.target.value})} className="h-9 px-3 rounded-lg border border-slate-300 text-xs">{['CASH','CARD','BANK_TRANSFER','MOBILE_MONEY','OTHER'].map(v=><option key={v} value={v}>{v.replace('_',' ')}</option>)}</select>
+              <input placeholder="Vendor (optional)" value={expenseForm.vendor} onChange={e=>setExpenseForm({...expenseForm,vendor:e.target.value})} className="h-9 px-3 rounded-lg border border-slate-300 text-xs" />
+              <input placeholder="Reference (optional)" value={expenseForm.reference} onChange={e=>setExpenseForm({...expenseForm,reference:e.target.value})} className="h-9 px-3 rounded-lg border border-slate-300 text-xs" />
+              <input placeholder="Notes (optional)" value={expenseForm.notes} onChange={e=>setExpenseForm({...expenseForm,notes:e.target.value})} className="h-9 px-3 rounded-lg border border-slate-300 text-xs" />
+              <div className="sm:col-span-2 lg:col-span-3 flex justify-end gap-2"><button type="button" onClick={()=>setExpenseFormOpen(false)} className="h-9 px-3 rounded-lg border border-slate-300 text-xs">Cancel</button><button disabled={expenseSaving} type="submit" className="h-9 px-4 rounded-lg bg-blue-600 text-white text-xs font-semibold">{expenseSaving?'Saving…':'Save Expense'}</button></div>
+            </form>
+          )}
+          {expensesLoading ? <div className="p-8 text-center text-xs text-slate-500">Loading expenses…</div> : expenses.length===0 ? <div className="p-10 text-center text-xs text-slate-500">No expenses recorded yet.</div> : (
+            <div className="overflow-x-auto"><table className="w-full text-left"><thead><tr className="bg-slate-50 text-[11px] text-slate-600"><th className="p-3">Date</th><th className="p-3">Description</th><th className="p-3">Category</th><th className="p-3">Vendor</th><th className="p-3">Amount</th><th className="p-3">Method</th>{canManage&&<th className="p-3">Actions</th>}</tr></thead><tbody className="divide-y divide-slate-100 text-xs">{expenses.map(exp=><tr key={exp.id}><td className="p-3 whitespace-nowrap">{formatDate(exp.expenseDate)}</td><td className="p-3 font-medium text-slate-900">{exp.description}</td><td className="p-3">{exp.category}</td><td className="p-3">{exp.vendor||'—'}</td><td className="p-3 font-semibold tabular-nums">{formatCurrency(exp.amountCents,exp.currency)}</td><td className="p-3">{exp.paymentMethod.replace('_',' ')}</td>{canManage&&<td className="p-3"><button type="button" onClick={()=>deleteExpense(exp.id)} className="text-red-600">Delete</button></td>}</tr>)}</tbody></table></div>
           )}
         </section>
       ) : tab === 'transactions' ? (
