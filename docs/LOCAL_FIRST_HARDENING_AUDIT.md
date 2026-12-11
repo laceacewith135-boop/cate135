@@ -326,3 +326,14 @@ The existing application has a broad set of agency modules and is being improved
 - Invoice and payment journal entries use source IDs and the unique organization/source index for idempotency. Posted invoices are locked from edits/deletion; invoices with payment transaction history cannot be deleted.
 - The Payments screen shows journal status and exposes explicit posting actions for issued invoices and verified successful Paystack payments.
 - Limitations: payment receipts currently post to a generic Bank account, not a selected bank account or settlement clearing account. Refunds, chargebacks, Paystack fees, manual cash receipts, tax, credit notes, and invoice write-offs still need dedicated workflows. A payment marked successful by Paystack is a verified provider receipt, not proof of bank settlement.
+
+
+## Phase 3 additions: supplier reconciliation and customer statements
+
+- Supplier bill payments can be matched to outgoing bank statement debits only when the supplier payment already exists, belongs to the active workspace, and has its VENDOR_BILL_PAYMENT journal posted.
+- The bank line must be a debit and must match the supplier payment amount and currency exactly. The journal must debit Accounts Payable (2000) and credit Bank (1010) for the same amount. Cash payments are not bank-match candidates.
+- Bank matching is a reconciliation link only; it does not create a payment, post a journal, or settle a supplier bill.
+- Accounts Receivable now exposes customer account statements from linked business/contact records. Statements show posted invoices and successful receipts that have matching payment journals and matching invoice currency, with journal references and running balances calculated independently for KES and USD.
+- Successful receipts without a corresponding journal, currency-mismatched receipts, and invoices with unclassified currency are disclosed as exceptions and excluded from currency balances.
+- Statements are built from ledger-posted records; they are not a full customer subledger with brought-forward balances or credit-note/refund support. Invoice history without a customer link is not available through the customer statement selector.
+- Printing uses the browser print function and may include surrounding application UI depending on the browser's print settings.
