@@ -2,7 +2,7 @@ import { and, desc, eq, ne } from 'drizzle-orm';
 import { Router } from 'express';
 import { z } from 'zod';
 import { db } from '../db/index.ts';
-import { bankAccounts, bankStatementTransactions, expenses, paymentTransactions } from '../db/schema.ts';
+import { bankAccounts, bankStatementTransactions, expenses, invoices, paymentTransactions } from '../db/schema.ts';
 import {
   type AuthRequest,
   requireAuth,
@@ -118,7 +118,7 @@ router.post('/accounts/:id/import', requireModuleAccess('payments', 'write'), re
 
 router.post('/transactions/:id/match', requireModuleAccess('payments', 'write'), requireRole(WRITE_ROLES), async (req: AuthRequest, res) => {
   const transactionId = Number(req.params.id);
-  const target = z.object({ type: z.enum(['PAYMENT', 'EXPENSE']), recordId: z.number().int().positive() }).safeParse(req.body);
+  const target = z.object({ type: z.enum(['PAYMENT', 'INVOICE', 'EXPENSE']), recordId: z.number().int().positive() }).safeParse(req.body);
   if (!Number.isSafeInteger(transactionId) || transactionId <= 0 || !target.success) {
     res.status(400).json({ error: 'Invalid reconciliation match details.' });
     return;
@@ -136,17 +136,22 @@ router.post('/transactions/:id/match', requireModuleAccess('payments', 'write'),
       return;
     }
 
-    let targetRow: { amountCents: number; currency: string; status?: string } | undefined;
+    let targetRow: { amountCents: number; currency: string; status?: string; paymentMethod?: string } | undefined;
     if (target.data.type === 'PAYMENT') {
       const [payment] = await db.select().from(paymentTransactions)
         .where(and(eq(paymentTransactions.id, target.data.recordId), eq(paymentTransactions.organizationId, req.activeOrg!.id)))
         .limit(1);
       if (payment) targetRow = { amountCents: payment.amountCents, currency: payment.currency, status: payment.status };
+    } else if (target.data.type === 'INVOICE') {
+      const [invoice] = await db.select().from(invoices)
+        .where(and(eq(invoices.id, target.data.recordId), eq(invoices.organizationId, req.activeOrg!.id)))
+        .limit(1);
+      if (invoice) targetRow = { amountCents: invoice.amountCents, currency: invoice.currency ?? '', status: invoice.status };
     } else {
       const [expense] = await db.select().from(expenses)
         .where(and(eq(expenses.id, target.data.recordId), eq(expenses.organizationId, req.activeOrg!.id)))
         .limit(1);
-      if (expense) targetRow = { amountCents: expense.amountCents, currency: expense.currency };
+      if (expense) targetRow = { amountCents: expense.amountCents, currency: expense.currency, paymentMethod: expense.paymentMethod };
     }
     if (!targetRow) {
       res.status(404).json({ error: 'The selected payment or expense was not found in this workspace.' });
