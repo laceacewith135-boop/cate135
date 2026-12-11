@@ -300,3 +300,14 @@ The existing application has a broad set of agency modules and is being improved
 - The Expenses list shows the generated journal number. Once posted, the source expense cannot be edited or deleted; corrections must be made with a separate correcting journal entry so the ledger is not silently changed.
 - This is a simple cash-payment classification: card, bank transfer and mobile money all credit the generic Bank account. It does not yet select a specific bank account, create Payables for unpaid expenses, or automatically post invoices/payment receipts.
 - Tests cover category mappings, payment-account selection, and rejection of unsupported classifications.
+
+## Ledger-based financial statements
+
+- Added an organization-scoped `GET /api/accounting/financial-statements?from=YYYY-MM-DD&asOf=YYYY-MM-DD` endpoint and a Financial Statements screen in Payments.
+- Income Statement totals revenue, expenses and net income for the selected date range. Balance Sheet uses all posted journal entries through the ending date and presents unclosed earnings separately within equity.
+- KES and USD statements are calculated independently. No foreign-exchange conversion or mixed-currency totals are produced.
+- Balance Sheet reports the actual difference and an explicit balanced/unbalanced status; it does not force totals to agree.
+- These reports include posted journal entries only. They do not include invoices, Paystack transactions, unmatched bank statement lines, or expenses that have not been posted. They are management reports, not a claim of statutory compliance.
+- The selected income statement start date includes the full first day; the end date includes the full final day. Invalid or reversed date ranges are rejected.
+- Tests cover income statement totals, currency separation, balance sheet current earnings, and detection of an out-of-balance ledger.
+- Still outstanding: cash flow statement, opening-balance import workflow, invoice/payment posting, bank-to-ledger matching, period close controls, and export/print layouts.
