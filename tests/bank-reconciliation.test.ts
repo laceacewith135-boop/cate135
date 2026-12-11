@@ -37,6 +37,15 @@ test('duplicate statement rows receive the same fingerprint', () => {
   assert.equal(first, second);
 });
 
+test('does not collapse identical same-day transactions without unique bank references', () => {
+  const csv = 'date,description,amount\\n2026-12-11,Cash deposit,100.00\\n2026-12-11,Cash deposit,100.00';
+  const first = parseBankStatementCsv(csv, 'KES').rows;
+  const second = parseBankStatementCsv(csv, 'KES').rows;
+  assert.equal(first.length, 2);
+  assert.notEqual(first[0].fingerprint, first[1].fingerprint);
+  assert.deepEqual(first.map((row) => row.fingerprint), second.map((row) => row.fingerprint));
+});
+
 test('only exact same-currency credits match successful payments', () => {
   const bank = { direction: 'CREDIT' as const, amountCents: 50000, currency: 'KES' };
   assert.equal(bankMatchIsCompatible(bank, { type: 'PAYMENT', amountCents: 50000, currency: 'KES', status: 'SUCCESS' }), true);
