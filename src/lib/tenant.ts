@@ -74,17 +74,12 @@ const DEFAULT_INTEGRATIONS = [
     category: 'Payments',
     status: 'NOT_CONNECTED',
   },
-  {
-    providerKey: 'n8n',
-    displayName: 'n8n Community Edition',
-    category: 'Automation Engine',
-    status: 'NOT_CONNECTED',
-  },
+
   {
     providerKey: 'ai_assistant',
-    displayName: 'Ollama Local AI (qwen3:4b)',
+    displayName: 'Google Gemini AI (Gemini 4)',
     category: 'AI Provider',
-    status: 'NOT_CONNECTED',
+    status: 'CONNECTED',
   },
   {
     providerKey: 'twilio_sms',

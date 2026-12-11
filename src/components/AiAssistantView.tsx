@@ -263,7 +263,7 @@ const COPY_PRESETS: Array<{
     key: 'AGENCY_CHAT',
     label: 'Agency Advisor',
     placeholder:
-      'Ask Qwen 3:4b for prospect discovery angles, SOP checklists, or service pricing positioning...',
+      'Ask Gemini 4 for prospect discovery angles, SOP checklists, or service pricing positioning...',
   },
 ];
 

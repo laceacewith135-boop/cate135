@@ -68,7 +68,7 @@ const MODULE_SPECS: Record<
   },
   automation: {
     summary:
-      'Visual trigger-condition-delay-action workflow engine with optional n8n Community Edition webhook bridge.',
+      'Visual trigger-condition-delay-action workflow engine for automated CRM and outreach tasks.',
     tables: ['integrations', 'activity_logs', 'tasks'],
     scopeItems: [
       'Structured workflow execution without arbitrary code execution',

@@ -152,11 +152,6 @@ export function AutomationView({ activeOrg, activeRole, onNotify }: AutomationVi
   const [runs, setRuns] = useState<WorkflowRunRow[]>([]);
   const [webhooks, setWebhooks] = useState<WebhookRow[]>([]);
   const [contacts, setContacts] = useState<ContactOption[]>([]);
-  const [n8nStatus, setN8nStatus] = useState<{
-    configured: boolean;
-    label: string;
-    instructions: string;
-  } | null>(null);
 
   const [builderOpen, setBuilderOpen] = useState(false);
   const [editingId, setEditingId] = useState<number | null>(null);
@@ -198,14 +193,12 @@ export function AutomationView({ activeOrg, activeRole, onNotify }: AutomationVi
           workflows: WorkflowRow[];
           runs: WorkflowRunRow[];
           webhooks: WebhookRow[];
-          n8nStatus: { configured: boolean; label: string; instructions: string };
         }>('/api/automation'),
         apiRequest<{ contacts: ContactOption[] }>('/api/contacts?limit=100'),
       ]);
       setWorkflows(autoRes.workflows);
       setRuns(autoRes.runs);
       setWebhooks(autoRes.webhooks);
-      setN8nStatus(autoRes.n8nStatus);
       setContacts(contactRes.contacts);
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Failed to load automation.', 'error');
@@ -433,7 +426,7 @@ export function AutomationView({ activeOrg, activeRole, onNotify }: AutomationVi
     <div className="space-y-5">
       <PageHeader
         title="Automation & Workflows"
-        subtitle="Native trigger-to-action CRM workflows, execution logs, and signed webhooks for n8n."
+        subtitle="Native trigger-to-action CRM workflows, execution logs, and signed webhooks."
         actions={
           <>
             <button
@@ -465,28 +458,6 @@ export function AutomationView({ activeOrg, activeRole, onNotify }: AutomationVi
           </>
         }
       />
-
-      {/* Honest n8n / Worker Notice */}
-      {n8nStatus && (
-        <div className="bg-white border border-slate-200 rounded-xl p-4 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2 text-xs">
-          <div className="flex items-start gap-2.5">
-            {n8nStatus.configured ? (
-              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
-            ) : (
-              <Info className="w-4 h-4 text-slate-500 shrink-0 mt-0.5" />
-            )}
-            <div>
-              <span className="font-semibold text-slate-900">
-                Native Engine Active · n8n Community Edition: {n8nStatus.label}
-              </span>
-              <p className="text-slate-600 mt-0.5">{n8nStatus.instructions}</p>
-            </div>
-          </div>
-          <span className="text-[11px] text-slate-500 shrink-0">
-            Outgoing webhooks block private/local metadata IPs
-          </span>
-        </div>
-      )}
 
       {/* One-time Webhook Secret Banner */}
       {oneTimeSecretBanner && (
@@ -532,7 +503,7 @@ export function AutomationView({ activeOrg, activeRole, onNotify }: AutomationVi
         options={[
           { id: 'workflows', label: `Workflows (${workflows.length})` },
           { id: 'runs', label: `Execution History (${runs.length})` },
-          { id: 'webhooks', label: `Webhooks & n8n (${webhooks.length})` },
+          { id: 'webhooks', label: `Webhooks (${webhooks.length})` },
         ]}
       />
 
@@ -702,7 +673,7 @@ export function AutomationView({ activeOrg, activeRole, onNotify }: AutomationVi
             </div>
           )}
 
-          {/* Webhooks & n8n Tab */}
+          {/* Webhooks Tab */}
           {tab === 'webhooks' && (
             <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
               {webhooks.length === 0 ? (
@@ -712,7 +683,7 @@ export function AutomationView({ activeOrg, activeRole, onNotify }: AutomationVi
                     No webhooks configured yet
                   </div>
                   <p className="text-xs text-slate-500 max-w-md mx-auto">
-                    Create an Incoming Webhook to capture leads from external forms or n8n, or an
+                    Create an Incoming Webhook to capture leads from external forms, or an
                     Outgoing Webhook to push CRM events out securely.
                   </p>
                 </div>
@@ -1187,7 +1158,7 @@ export function AutomationView({ activeOrg, activeRole, onNotify }: AutomationVi
                   required
                   value={hookForm.name}
                   onChange={(e) => setHookForm((f) => ({ ...f, name: e.target.value }))}
-                  placeholder="e.g., n8n Lead Intake"
+                  placeholder="e.g., Lead Intake Webhook"
                   className="w-full h-9 px-3 rounded-lg border border-slate-300 text-sm"
                 />
               </div>
@@ -1236,7 +1207,7 @@ export function AutomationView({ activeOrg, activeRole, onNotify }: AutomationVi
                     required
                     value={hookForm.url}
                     onChange={(e) => setHookForm((f) => ({ ...f, url: e.target.value }))}
-                    placeholder="https://n8n.yourdomain.com/webhook/..."
+                    placeholder="https://hooks.yourdomain.com/webhook/..."
                     className="w-full h-9 px-3 rounded-lg border border-slate-300 text-sm"
                   />
                 </div>

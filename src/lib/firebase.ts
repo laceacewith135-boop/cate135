@@ -12,10 +12,7 @@ export const signInWithGoogle = async () => {
   } catch (error: any) {
     if (error?.code === 'auth/unauthorized-domain') {
       const hostname = window.location.hostname;
-      console.error(`Firebase auth/unauthorized-domain for hostname: ${hostname}`);
-      alert(
-        `Firebase Authorization Error:\n\nThe domain "${hostname}" is not authorized for Google Sign-In in your Firebase Project.\n\nTo fix this:\n1. Go to your Firebase Console (console.firebase.google.com)\n2. Navigate to Authentication -> Settings -> Authorized domains\n3. Click "Add domain" and add:\n   ${hostname}`
-      );
+      console.error(`Firebase auth/unauthorized-domain for hostname: ${hostname}. Please add this domain in Firebase Console under Authentication -> Settings -> Authorized domains.`);
     }
     throw error;
   }

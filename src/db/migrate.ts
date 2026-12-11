@@ -117,7 +117,7 @@ export async function ensureMultiAccountSchema(): Promise<{ applied: boolean; re
         user_id integer REFERENCES users(id) ON DELETE SET NULL,
         business_id integer REFERENCES businesses(id) ON DELETE SET NULL,
         title text NOT NULL DEFAULT 'New AI Employee Task',
-        model text NOT NULL DEFAULT 'qwen3:4b',
+        model text NOT NULL DEFAULT 'gemini-4-hydrogen',
         created_at timestamp NOT NULL DEFAULT now(),
         updated_at timestamp NOT NULL DEFAULT now()
       );
@@ -133,7 +133,7 @@ export async function ensureMultiAccountSchema(): Promise<{ applied: boolean; re
         reasoning text NOT NULL DEFAULT '',
         plan_json jsonb NOT NULL DEFAULT '[]'::jsonb,
         status text NOT NULL DEFAULT 'COMPLETED',
-        model text NOT NULL DEFAULT 'qwen3:4b',
+        model text NOT NULL DEFAULT 'gemini-4-hydrogen',
         duration_ms integer NOT NULL DEFAULT 0,
         created_at timestamp NOT NULL DEFAULT now()
       );

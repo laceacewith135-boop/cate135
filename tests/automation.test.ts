@@ -26,9 +26,9 @@ test('validateWebhookTargetUrl blocks unsafe targets and permits valid public UR
   assert.equal(validateWebhookTargetUrl('https://user:pass@hooks.example.com/in').valid, false);
   assert.equal(validateWebhookTargetUrl('ftp://hooks.example.com/in').valid, false);
 
-  const ok = validateWebhookTargetUrl('https://n8n.example.com/webhook/abc123');
+  const ok = validateWebhookTargetUrl('https://hooks.example.com/webhook/abc123');
   assert.equal(ok.valid, true);
-  assert.equal(ok.hostname, 'n8n.example.com');
+  assert.equal(ok.hostname, 'hooks.example.com');
 });
 
 test('signWebhookPayload produces sha256 HMAC digest', () => {

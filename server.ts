@@ -173,7 +173,7 @@ async function startServer() {
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
     res.setHeader(
       'Content-Security-Policy',
-      "default-src 'self' https: data: blob: ws: wss:; script-src 'self' 'unsafe-inline' 'unsafe-eval' https:; style-src 'self' 'unsafe-inline' https: data: blob:; font-src 'self' https: data:; img-src 'self' https: data: blob:; connect-src 'self' https: http: ws: wss:; frame-ancestors *;",
+      "default-src 'self' https: data: blob: ws: wss:; script-src 'self' 'unsafe-inline' 'unsafe-eval' https: blob: data:; script-src-elem 'self' 'unsafe-inline' 'unsafe-eval' https: blob: data:; worker-src 'self' https: blob: data:; style-src 'self' 'unsafe-inline' https: data: blob:; font-src 'self' https: data:; img-src 'self' https: data: blob:; connect-src 'self' https: http: ws: wss:; frame-ancestors *;",
     );
     next();
   });

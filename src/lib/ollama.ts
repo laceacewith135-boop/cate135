@@ -530,16 +530,49 @@ export async function chatWithOllama(params: {
       config['temperature'] = params.temperature;
     }
 
-    const res = await ai.models.generateContent({
-      model: resolvedGeminiModel,
-      contents: contents.length > 0 ? contents : [{ role: 'user', parts: [{ text: 'Hello' }] }],
-      config,
-    });
+    let res: any;
+    let actualGeminiModel = resolvedGeminiModel;
+    try {
+      res = await ai.models.generateContent({
+        model: resolvedGeminiModel,
+        contents: contents.length > 0 ? contents : [{ role: 'user', parts: [{ text: 'Hello' }] }],
+        config,
+      });
+    } catch (primaryErr: unknown) {
+      // Auto-fallback when primary model experiences 503 high demand or quota limits
+      const fallbackList = ['gemini-3.5-flash-lite', 'gemini-4-hydrogen'].filter(
+        (m) => m !== resolvedGeminiModel,
+      );
+      let recovered = false;
+      for (const fallbackModel of fallbackList) {
+        try {
+          const fallbackConfig = { ...config };
+          if (fallbackModel.startsWith('gemini-4')) {
+            delete fallbackConfig['temperature'];
+          } else if (params.temperature !== undefined) {
+            fallbackConfig['temperature'] = params.temperature;
+          }
+          res = await ai.models.generateContent({
+            model: fallbackModel,
+            contents: contents.length > 0 ? contents : [{ role: 'user', parts: [{ text: 'Hello' }] }],
+            config: fallbackConfig,
+          });
+          actualGeminiModel = fallbackModel;
+          recovered = true;
+          break;
+        } catch {
+          // try next fallback
+        }
+      }
+      if (!recovered) {
+        throw primaryErr;
+      }
+    }
 
     const rawCalls = Array.isArray(res.functionCalls) ? res.functionCalls : [];
     const toolCalls = rawCalls
-      .filter((fc): fc is { name: string; args?: Record<string, unknown> } => Boolean(fc?.name))
-      .map((fc) => ({
+      .filter((fc: any): fc is { name: string; args?: Record<string, unknown> } => Boolean(fc?.name))
+      .map((fc: any) => ({
         name: fc.name,
         arguments:
           fc.args && typeof fc.args === 'object' && !Array.isArray(fc.args)
@@ -552,7 +585,7 @@ export async function chatWithOllama(params: {
     return {
       ok: true,
       baseUrl: 'https://generativelanguage.googleapis.com (Google Gemini)',
-      model: resolvedGeminiModel,
+      model: actualGeminiModel,
       answer,
       reasoning: '',
       toolCalls,
@@ -563,11 +596,52 @@ export async function chatWithOllama(params: {
     const aborted =
       params.signal?.aborted ||
       (err instanceof Error && (err.name === 'AbortError' || err.message.toLowerCase().includes('aborted')));
+    
+    const errMessage = err instanceof Error ? err.message : String(err);
+
+    if (!aborted && process.env['GROQ_API_KEY']?.trim()) {
+      try {
+        const groqKey = process.env['GROQ_API_KEY'].trim();
+        const groqRes = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${groqKey}`,
+          },
+          signal: params.signal,
+          body: JSON.stringify({
+            model: 'llama-3.3-70b-versatile',
+            messages: params.messages.map((m) => ({ role: m.role, content: m.content })),
+            temperature: params.temperature ?? 0.3,
+          }),
+        });
+
+        if (groqRes.ok) {
+          const groqJson = (await groqRes.json()) as {
+            choices?: Array<{ message?: { content?: string } }>;
+          };
+          const answer = groqJson.choices?.[0]?.message?.content || 'Groq fallback response generated.';
+          return {
+            ok: true,
+            baseUrl: 'https://api.groq.com/openai/v1 (Groq Automatic Fallback)',
+            model: 'llama-3.3-70b-versatile',
+            answer,
+            reasoning: `[Gemini limit/error reached: ${errMessage}. Automatically fell back to Groq Llama 3.3 70B].`,
+            toolCalls: [],
+            supportsTools: false,
+            durationMs: Date.now() - startedAt,
+          };
+        }
+      } catch {
+        // Groq fallback failed too
+      }
+    }
+
     return {
       ok: false,
       baseUrl: DEFAULT_OLLAMA_BASE_URL,
       model,
-      error: err instanceof Error ? err.message : 'Gemini AI request failed.',
+      error: errMessage,
       aborted,
       durationMs: Date.now() - startedAt,
     };

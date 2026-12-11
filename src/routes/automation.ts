@@ -334,14 +334,6 @@ router.get('/', requireAuth, requireOrganization, async (req: AuthRequest, res) 
         workflowName: wfNameMap.get(r.workflowId) ?? 'Deleted Workflow',
       })),
       webhooks: hookRows,
-      n8nStatus: {
-        configured: Boolean(process.env['N8N_WEBHOOK_URL']),
-        label: process.env['N8N_WEBHOOK_URL']
-          ? 'n8n Webhook URL Configured'
-          : 'Not Connected (Optional Self-Hosted)',
-        instructions:
-          'Run n8n Community Edition locally (port 5678 in Docker Compose) and connect workflows via Incoming/Outgoing Webhooks.',
-      },
     });
   } catch (err) {
     console.error('Failed to load automation workspace:', err);

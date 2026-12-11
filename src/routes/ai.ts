@@ -936,7 +936,10 @@ router.post(
         summary: `AI Employee (${result.model}, ${result.orchestrationMode}) -> ${result.status} (${result.toolExecutions.length} tool actions)`,
       });
 
-      res.json(result);
+      res.json({
+        ...result,
+        answer: result.content,
+      });
     } catch (err) {
       const message = err instanceof Error ? err.message : 'AI Employee request failed.';
       if (message.toLowerCase().includes('not found')) {

@@ -799,8 +799,8 @@ export const aiRuns = pgTable('ai_runs', {
   taskType: text('task_type').notNull().default('AGENCY_CHAT'),
   prompt: text('prompt').notNull(),
   responseText: text('response_text').notNull().default(''),
-  provider: text('provider').notNull().default('OLLAMA'),
-  model: text('model').notNull().default('qwen3:4b'),
+  provider: text('provider').notNull().default('GEMINI'),
+  model: text('model').notNull().default('gemini-4-hydrogen'),
   status: text('status').notNull().default('SUCCEEDED'),
   durationMs: integer('duration_ms').notNull().default(0),
   createdAt: timestamp('created_at').defaultNow().notNull(),
@@ -818,7 +818,7 @@ export const aiConversations = pgTable('ai_conversations', {
     onDelete: 'set null',
   }),
   title: text('title').notNull().default('New AI Employee Task'),
-  model: text('model').notNull().default('qwen3:4b'),
+  model: text('model').notNull().default('gemini-4-hydrogen'),
   createdAt: timestamp('created_at').defaultNow().notNull(),
   updatedAt: timestamp('updated_at').defaultNow().notNull(),
 });
@@ -847,7 +847,7 @@ export const aiMessages = pgTable('ai_messages', {
     .notNull()
     .default([]),
   status: text('status').notNull().default('COMPLETED'), // COMPLETED | AWAITING_APPROVAL | NEEDS_INFO | FAILED | CANCELLED
-  model: text('model').notNull().default('qwen3:4b'),
+  model: text('model').notNull().default('gemini-4-hydrogen'),
   durationMs: integer('duration_ms').notNull().default(0),
   createdAt: timestamp('created_at').defaultNow().notNull(),
 });

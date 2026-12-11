@@ -5,6 +5,7 @@ import { AuthScreen } from './components/AuthScreen';
 import { Sidebar } from './components/Sidebar';
 import { TopBar } from './components/TopBar';
 import { ErrorBoundary } from './components/ui/ErrorBoundary';
+import { GeminiEmployeeWidget } from './components/GeminiEmployeeWidget';
 
 const AgencyDashboardView = lazy(() =>
   import('./components/AgencyDashboardView').then((m) => ({ default: m.AgencyDashboardView })),
@@ -727,6 +728,13 @@ export default function App() {
             <X className="w-3.5 h-3.5" />
           </button>
         </div>
+      )}
+
+      {sessionData && (
+        <GeminiEmployeeWidget
+          currentUserEmail={sessionData.user?.email || 'laceacewith135@gmail.com'}
+          onNavigate={(sec) => setActiveSection(sec as any)}
+        />
       )}
     </div>
   );
