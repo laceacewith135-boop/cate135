@@ -35,6 +35,8 @@ interface InvoiceRow {
   postedJournalEntryNumber?: string | null;
 }
 
+interface ReceivableRow { invoiceId:number; invoiceNumber:string; title:string; customerName:string; amountCents:number; paidCents:number; outstandingCents:number; currency:'KES'|'USD'|null; dueAt:string|null; daysOverdue:number|null; agingBucket:'CURRENT'|'1_30'|'31_60'|'61_90'|'90_PLUS'|'NO_DUE_DATE'; status:string; postedJournalEntryNumber:string|null; paymentCurrencyMismatch:boolean; }
+interface ReceivablesPayload { asOf:string; receivables:ReceivableRow[]; summary:Record<'KES'|'USD',{totalCents:number;currentCents:number;days1to30Cents:number;days31to60Cents:number;days61to90Cents:number;over90Cents:number;noDueDateCents:number;invoiceCount:number}>; unpostedCount:number; unclassifiedCurrencyCount:number; paymentCurrencyMismatchCount:number; basis:string; }
 interface SupplierRow { id:number; name:string; contactName:string; email:string; phone:string; taxNumber:string; address:string; notes:string; isActive:boolean; }
 interface VendorBillRow { id:number; supplierId:number; supplierName:string; billNumber:string; description:string; expenseCategory:string; amountCents:number; currency:'KES'|'USD'; billDate:string; dueAt:string; status:string; paidCents:number; outstandingCents:number; daysOverdue:number; postedJournalEntryNumber?:string|null; }
 interface ExpenseRow {
@@ -142,11 +144,13 @@ function formatDate(iso: string | null): string {
 }
 
 export function PaymentsView({ activeOrg, activeRole, onNotify }: PaymentsViewProps) {
-  const [tab, setTab] = useState<'invoices' | 'packages' | 'transactions' | 'expenses' | 'payables' | 'reconciliation' | 'accounting' | 'statements'>('invoices');
+  const [tab, setTab] = useState<'invoices' | 'receivables' | 'packages' | 'transactions' | 'expenses' | 'payables' | 'reconciliation' | 'accounting' | 'statements'>('invoices');
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
   const [loading, setLoading] = useState(true);
   const [data, setData] = useState<PaymentsPayload | null>(null);
   const [expenses, setExpenses] = useState<ExpenseRow[]>([]);
+  const [receivables, setReceivables] = useState<ReceivablesPayload | null>(null);
+  const [receivablesLoading, setReceivablesLoading] = useState(false);
   const [suppliers, setSuppliers] = useState<SupplierRow[]>([]);
   const [vendorBills, setVendorBills] = useState<VendorBillRow[]>([]);
   const [payablesLoading, setPayablesLoading] = useState(false);
@@ -518,6 +522,17 @@ export function PaymentsView({ activeOrg, activeRole, onNotify }: PaymentsViewPr
     } catch(err) { onNotify(err instanceof Error ? err.message : 'Could not record bill payment.','error'); }
     finally { setPayableSaving(false); }
   }
+
+  const loadReceivables = useCallback(async () => {
+    setReceivablesLoading(true);
+    try {
+      const result=await apiRequest<ReceivablesPayload>('/api/accounting/receivables-aging');
+      setReceivables(result);
+    } catch(err) { onNotify(err instanceof Error ? err.message : 'Could not load receivables ageing.','error'); }
+    finally { setReceivablesLoading(false); }
+  }, [activeOrg.id,onNotify]);
+
+  useEffect(()=>{if(tab==='receivables')loadReceivables();},[tab,loadReceivables]);
 
   const loadExpenses = useCallback(async () => {
     setExpensesLoading(true);
@@ -908,6 +923,7 @@ export function PaymentsView({ activeOrg, activeRole, onNotify }: PaymentsViewPr
               onChange={setTab}
               options={[
                 { value: 'invoices', label: 'Invoices' },
+                { value: 'receivables', label: 'Accounts Receivable' },
                 { value: 'transactions', label: 'Transactions' },
                 { value: 'packages', label: 'Service Packages' },
                 { value: 'expenses', label: 'Expenses' },
@@ -1279,6 +1295,30 @@ export function PaymentsView({ activeOrg, activeRole, onNotify }: PaymentsViewPr
           )}
         </section>
 
+      ) : tab === 'receivables' ? (
+        <section className="space-y-4">
+          <div className="bg-white border border-slate-200 rounded-xl p-4">
+            <div className="flex items-center justify-between gap-3"><div><h2 className="text-sm font-semibold text-slate-900">Accounts Receivable Ageing</h2><p className="text-xs text-slate-500 mt-1">Posted invoices less successful receipts in the same currency. No exchange-rate conversion is applied.</p></div><button type="button" onClick={loadReceivables} className="text-xs text-blue-700">Refresh</button></div>
+            {receivablesLoading?<div className="py-8 text-center text-xs text-slate-500">Calculating receivables…</div>:receivables?<>
+              <p className="text-[10px] text-slate-500 mt-3">As at {formatDate(receivables.asOf)} · Posted invoices only</p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-3">
+                {(['KES','USD'] as const).map(currency=>{const v=receivables.summary[currency];return <div key={currency} className="border rounded-xl p-3"><div className="text-xs font-semibold text-slate-600">{currency} Outstanding Receivables</div><div className="text-xl font-bold mt-1">{formatCurrency(v.totalCents,currency)}</div><div className="text-[10px] text-slate-500">{v.invoiceCount} open posted invoices</div></div>;})}
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2 mt-3">
+                {(['KES','USD'] as const).flatMap(currency=>{const v=receivables.summary[currency];return [{key:currency+' current',label:currency+' Current',amount:v.currentCents,currency},{key:currency+' 1-30',label:currency+' 1–30 days',amount:v.days1to30Cents,currency},{key:currency+' 31-60',label:currency+' 31–60 days',amount:v.days31to60Cents,currency},{key:currency+' 61-90',label:currency+' 61–90 days',amount:v.days61to90Cents,currency},{key:currency+' 90+',label:currency+' 90+ days',amount:v.over90Cents,currency}].map(item=><div key={item.key} className="bg-white border rounded-lg p-2"><div className="text-[10px] text-slate-500">{item.label}</div><div className="text-xs font-semibold mt-1 tabular-nums">{formatCurrency(item.amount,item.currency)}</div></div>;})}
+              </div>
+              {(receivables.unpostedCount>0||receivables.unclassifiedCurrencyCount>0||receivables.paymentCurrencyMismatchCount>0)&&<div className="bg-amber-50 border border-amber-200 rounded-lg p-3 text-[11px] text-amber-900 space-y-1">
+                {receivables.unpostedCount>0&&<p>{receivables.unpostedCount} issued invoice(s) have outstanding balances but are not posted to the General Ledger; they are excluded from the ledger-based total.</p>}
+                {receivables.unclassifiedCurrencyCount>0&&<p>{receivables.unclassifiedCurrencyCount} outstanding invoice(s) have no verified currency classification.</p>}
+                {receivables.paymentCurrencyMismatchCount>0&&<p>{receivables.paymentCurrencyMismatchCount} invoice(s) have successful payment records with a currency mismatch. Those payments are not applied to the invoice balance.</p>}
+              </div>}
+              <div className="bg-white border rounded-xl overflow-hidden">
+                <div className="px-4 py-3 border-b"><h3 className="text-sm font-semibold">Open invoice balances</h3></div>
+                {receivables.receivables.filter(r=>r.outstandingCents>0).length===0?<p className="p-8 text-center text-xs text-slate-500">No outstanding receivables were found.</p>:<div className="overflow-x-auto"><table className="w-full text-left"><thead><tr className="bg-slate-50 text-[11px] text-slate-600"><th className="p-3">Invoice</th><th className="p-3">Customer</th><th className="p-3">Due date</th><th className="p-3">Age</th><th className="p-3">Outstanding</th><th className="p-3">Ledger</th></tr></thead><tbody className="divide-y text-xs">{receivables.receivables.filter(r=>r.outstandingCents>0).map(r=><tr key={r.invoiceId}><td className="p-3"><div className="font-medium">{r.invoiceNumber}</div><div className="text-[10px] text-slate-500">{r.title}</div></td><td className="p-3">{r.customerName}</td><td className="p-3">{r.dueAt?formatDate(r.dueAt):'Not set'}</td><td className="p-3">{r.daysOverdue===null?'No due date':r.daysOverdue===0?'Current':r.daysOverdue+' days overdue'}</td><td className="p-3 font-semibold tabular-nums">{r.currency?formatCurrency(r.outstandingCents,r.currency):'Unclassified currency'}</td><td className="p-3">{r.postedJournalEntryNumber?<span className="text-emerald-700">{r.postedJournalEntryNumber}</span>:<span className="text-amber-700">Not posted</span>}</td></tr>)}</tbody></table></div>}
+              </div>
+            </>:<p className="py-8 text-center text-xs text-slate-500">Receivables report has not loaded.</p>}
+          </div>
+        </section>
       ) : tab === 'expenses' ? (
         <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
           <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between">
