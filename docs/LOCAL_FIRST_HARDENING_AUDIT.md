@@ -141,6 +141,8 @@ The existing application has a broad set of agency modules and is being improved
 
 **Branch change:** Password registration is limited to the first local owner. A process-level guard prevents concurrent first-owner attempts in the local single-process runtime. First-time Firebase identities are also blocked once a user already exists; matching existing accounts can still link through Firebase sign-in. New staff/client access should be provisioned by an authorized agency workflow.
 
+**Follow-up finding and fix:** A second audit found that password login, Firebase login for an existing orphaned account, and the general workspace middleware could silently create a new OWNER workspace for an account with no membership. Those fallback owner-provisioning paths are now removed. Only the actual first-owner bootstrap path may create the first workspace; accounts without membership are denied with an actionable message. This prevents orphaned/invited identities from becoming owners simply by signing in.
+
 **Remaining limitation:** This gate is designed for the current single-process local PGlite runtime. A future multi-instance PostgreSQL deployment needs a database-level atomic bootstrap/invitation mechanism before public exposure.
 
 ## Verification statement
