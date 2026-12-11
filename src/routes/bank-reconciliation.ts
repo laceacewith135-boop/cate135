@@ -141,7 +141,7 @@ router.post('/transactions/:id/match', requireModuleAccess('payments', 'write'),
       const [payment] = await db.select().from(paymentTransactions)
         .where(and(eq(paymentTransactions.id, target.data.recordId), eq(paymentTransactions.organizationId, req.activeOrg!.id)))
         .limit(1);
-      if (payment?.provider === 'PAYSTACK') targetRow = { amountCents: payment.amountCents, currency: payment.currency, status: payment.status };
+      if (payment && ['PAYSTACK', 'MANUAL'].includes(payment.provider)) targetRow = { amountCents: payment.amountCents, currency: payment.currency, status: payment.status };
     } else {
       const [expense] = await db.select().from(expenses)
         .where(and(eq(expenses.id, target.data.recordId), eq(expenses.organizationId, req.activeOrg!.id)))
@@ -158,7 +158,7 @@ router.post('/transactions/:id/match', requireModuleAccess('payments', 'write'),
       return;
     }
 
-    const sourceType = target.data.type === 'PAYMENT' ? 'PAYSTACK_PAYMENT' : 'EXPENSE';
+    const sourceType = target.data.type === 'PAYMENT' ? (targetRow.provider === 'MANUAL' ? 'MANUAL_RECEIPT' : 'PAYSTACK_PAYMENT') : 'EXPENSE';
     const [postedEntry] = await db.select().from(journalEntries).where(and(
       eq(journalEntries.organizationId, req.activeOrg!.id),
       eq(journalEntries.sourceType, sourceType),
