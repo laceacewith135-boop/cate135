@@ -263,7 +263,7 @@ const COPY_PRESETS: Array<{
     key: 'AGENCY_CHAT',
     label: 'Agency Advisor',
     placeholder:
-      'Ask Gemini 4 for prospect discovery angles, SOP checklists, or service pricing positioning...',
+      'Ask your local AI for prospect discovery angles, SOP checklists, or service pricing positioning...',
   },
 ];
 
@@ -304,7 +304,7 @@ export function AiAssistantView({
 
   // Shared context & model state
   const [businessId, setBusinessId] = useState<string>('');
-  const [modelName, setModelName] = useState<string>('gemini-4-hydrogen');
+  const [modelName, setModelName] = useState<string>('qwen3:1.7b');
 
   // Copy Studio state
   const [taskType, setTaskType] = useState<TaskType>('OUTREACH_EMAIL');
@@ -318,9 +318,9 @@ export function AiAssistantView({
   // Endpoint & Model Config Panel
   const [configOpen, setConfigOpen] = useState(false);
   const [endpointInput, setEndpointInput] = useState(
-    'https://generativelanguage.googleapis.com',
+    'http://127.0.0.1:11434',
   );
-  const [configModelInput, setConfigModelInput] = useState('gemini-4-hydrogen');
+  const [configModelInput, setConfigModelInput] = useState('qwen3:1.7b');
   const [savingConfig, setSavingConfig] = useState(false);
 
   const canConfigure = canManageIntegrations(activeRole);
@@ -340,14 +340,11 @@ export function AiAssistantView({
       setEndpointInput(
         rawUrl.startsWith('http://') || rawUrl.startsWith('https://')
           ? rawUrl
-          : 'https://generativelanguage.googleapis.com',
+          : 'http://127.0.0.1:11434',
       );
       const rawPreferred =
-        statusRes.status.selectedModel || statusRes.status.defaultModel || 'gemini-4-hydrogen';
-      const preferred =
-        rawPreferred === 'zero-token-cloud' || rawPreferred === 'gemini-2.5-flash'
-          ? 'gemini-4-hydrogen'
-          : rawPreferred;
+        statusRes.status.selectedModel || statusRes.status.defaultModel || 'qwen3:1.7b';
+      const preferred = rawPreferred;
       setModelName(preferred);
       setConfigModelInput(preferred);
     } catch (err) {
@@ -401,13 +398,13 @@ export function AiAssistantView({
         method: 'POST',
         body: JSON.stringify({
           endpoint:
-            endpointInput.trim() || 'https://generativelanguage.googleapis.com',
-          model: configModelInput.trim() || 'gemini-4-hydrogen',
+            endpointInput.trim() || 'http://127.0.0.1:11434',
+          model: configModelInput.trim() || 'qwen3:1.7b',
         }),
       });
       setConfigOpen(false);
       onNotify(
-        `Saved Cloud Engine mode (${res.status.selectedModel}).`,
+        `Saved local Ollama mode (${res.status.selectedModel}).`,
         'success',
       );
       await loadStatusAndTools();
@@ -620,21 +617,21 @@ export function AiAssistantView({
   const status = payload?.status;
   const availableModels =
     status && status.installedModels.length > 0
-      ? Array.from(new Set([modelName, 'gemini-4-hydrogen', 'gemini-4-neon', ...status.installedModels]))
-      : Array.from(new Set([modelName, 'gemini-4-hydrogen', 'gemini-4-neon']));
+      ? Array.from(new Set([modelName, ...status.installedModels]))
+      : Array.from(new Set([modelName]));
 
   const isSubAccount = activeOrg.accountType === 'SUB_ACCOUNT';
 
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Gemini AI Employee"
+        title="Local AI Employee"
         subtitle={
           <>
             <span>{isSubAccount ? `Sub-Account: ${activeOrg.name}` : `Agency: ${activeOrg.name}`}</span>
             <span>·</span>
             <span className="font-mono text-slate-600">
-              Native Gemini Engine ({modelName})
+              Local Ollama Engine ({modelName})
             </span>
             <span>·</span>
             <span>Bespoke Websites, Design Replication, CRM, Calendar &amp; Chatbot AI</span>
@@ -648,7 +645,7 @@ export function AiAssistantView({
               className="h-9 px-3 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700 inline-flex items-center gap-1.5 whitespace-nowrap"
             >
               <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
-              <span>{authorizedTools.length} Gemini Function Tools</span>
+              <span>{authorizedTools.length} AI Action Tools</span>
               <ChevronDown
                 className={`w-3.5 h-3.5 transition-transform ${toolsDrawerOpen ? 'rotate-180' : ''}`}
               />
@@ -660,7 +657,7 @@ export function AiAssistantView({
               className="h-9 px-3 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700 inline-flex items-center gap-1.5 whitespace-nowrap"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-              <span>Verify Gemini</span>
+              <span>Check Local AI</span>
             </button>
             {canConfigure && (
               <button
@@ -713,7 +710,7 @@ export function AiAssistantView({
         </div>
       )}
 
-      {/* Gemini Engine Status Banner */}
+      {/* Local Ollama Status */}
       {status && (
         <div
           className={`border rounded-xl p-3.5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 ${
@@ -727,8 +724,8 @@ export function AiAssistantView({
             <div className="space-y-1 text-xs">
               <div className="font-semibold text-slate-900">
                 {status.modelReady
-                  ? `Google Gemini AI Platform Active (${modelName}) — Native function calling, bespoke website architecture & URL design replication ready`
-                  : status.error || 'Gemini API key unavailable — using safe offline fallback'}
+                  ? `Local Ollama is ready (${modelName}) — Native function calling, bespoke website architecture & URL design replication ready`
+                  : status.error || 'Local Ollama is unavailable. Install/start Ollama and pull the selected model.'}
               </div>
             </div>
           </div>
@@ -738,7 +735,7 @@ export function AiAssistantView({
         </div>
       )}
 
-      {/* Gemini Engine Config Panel */}
+      {/* Local Ollama Configuration */}
       {configOpen && canConfigure && (
         <form
           onSubmit={handleSaveConfig}
@@ -746,14 +743,14 @@ export function AiAssistantView({
         >
           <div>
             <label className="block text-xs font-medium text-slate-700 mb-1">
-              AI API Endpoint
+              Local Ollama Endpoint
             </label>
             <input
               type="url"
               required
               value={endpointInput}
               onChange={(e) => setEndpointInput(e.target.value)}
-              placeholder="https://generativelanguage.googleapis.com"
+              placeholder="http://127.0.0.1:11434"
               className="w-full h-9 px-3 rounded-lg border border-slate-300 text-xs font-mono text-slate-800"
             />
           </div>
@@ -766,9 +763,9 @@ export function AiAssistantView({
               onChange={(e) => setConfigModelInput(e.target.value)}
               className="w-full h-9 px-3 rounded-lg border border-slate-300 text-xs font-mono text-slate-800 bg-white"
             >
-              <option value="gemini-4-hydrogen">gemini-4-hydrogen (Recommended Fast Gemini)</option>
-              <option value="gemini-4-neon">gemini-4-neon (High-Reasoning Gemini)</option>
-              <option value="groq/llama-3.3-70b-versatile">groq/llama-3.3-70b-versatile (Groq Fallback)</option>
+              <option value="gemini-4-hydrogen">qwen3:1.7b (CPU-friendly local model)</option>
+              <option value="gemini-4-neon">qwen3:4b (larger local model; requires more RAM)</option>
+              <option value="groq/llama-3.3-70b-versatile">llama3.2:latest (local model, if installed)</option>
             </select>
           </div>
           <div className="flex items-center gap-2">
