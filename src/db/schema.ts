@@ -319,6 +319,54 @@ export const expenses = pgTable(
   },
 );
 
+export const suppliers = pgTable('suppliers', {
+  id: serial('id').primaryKey(),
+  organizationId: integer('organization_id').references(() => organizations.id, { onDelete: 'cascade' }).notNull(),
+  name: text('name').notNull(),
+  contactName: text('contact_name').notNull().default(''),
+  email: text('email').notNull().default(''),
+  phone: text('phone').notNull().default(''),
+  taxNumber: text('tax_number').notNull().default(''),
+  address: text('address').notNull().default(''),
+  notes: text('notes').notNull().default(''),
+  isActive: boolean('is_active').notNull().default(true),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+}, (table) => [uniqueIndex('suppliers_org_name_idx').on(table.organizationId, table.name)]);
+
+export const vendorBills = pgTable('vendor_bills', {
+  id: serial('id').primaryKey(),
+  organizationId: integer('organization_id').references(() => organizations.id, { onDelete: 'cascade' }).notNull(),
+  supplierId: integer('supplier_id').references(() => suppliers.id, { onDelete: 'restrict' }).notNull(),
+  billNumber: text('bill_number').notNull(),
+  description: text('description').notNull(),
+  amountCents: integer('amount_cents').notNull(),
+  currency: text('currency').notNull(),
+  billDate: timestamp('bill_date').notNull(),
+  dueAt: timestamp('due_at').notNull(),
+  status: text('status').notNull().default('UNPAID'),
+  notes: text('notes').notNull().default(''),
+  createdByUserId: integer('created_by_user_id').references(() => users.id, { onDelete: 'set null' }),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+}, (table) => [
+  uniqueIndex('vendor_bills_org_supplier_number_idx').on(table.organizationId, table.supplierId, table.billNumber),
+]);
+
+export const vendorBillPayments = pgTable('vendor_bill_payments', {
+  id: serial('id').primaryKey(),
+  organizationId: integer('organization_id').references(() => organizations.id, { onDelete: 'cascade' }).notNull(),
+  billId: integer('bill_id').references(() => vendorBills.id, { onDelete: 'restrict' }).notNull(),
+  reference: text('reference').notNull(),
+  amountCents: integer('amount_cents').notNull(),
+  currency: text('currency').notNull(),
+  paymentMethod: text('payment_method').notNull(),
+  paidAt: timestamp('paid_at').notNull(),
+  notes: text('notes').notNull().default(''),
+  createdByUserId: integer('created_by_user_id').references(() => users.id, { onDelete: 'set null' }),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+}, (table) => [uniqueIndex('vendor_bill_payments_org_reference_idx').on(table.organizationId, table.reference)]);
+
 export const bankAccounts = pgTable(
   'bank_accounts',
   {
