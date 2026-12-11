@@ -42,7 +42,7 @@ interface ExpenseRow {
 }
 
 interface AccountingPeriodRow { id: number; periodStart: string; periodEnd: string; status: 'OPEN' | 'CLOSED'; closedAt: string | null; reopenedAt: string | null; }
-interface AccountingPeriodEventRow { id: number; accountingPeriodId: number; action: 'CLOSED' | 'REOPENED'; reason: string; createdAt: string; }
+interface AccountingPeriodEventRow { event: { id: number; accountingPeriodId: number; action: 'CLOSED' | 'REOPENED'; reason: string; createdAt: string }; performerName: string | null; }
 interface ChartAccountRow { id: number; code: string; name: string; accountType: string; normalBalance: string; isActive: boolean; isSystem?: boolean; }
 interface TrialBalanceRow { accountId: number; accountCode: string; accountName: string; accountType: string; currency: 'USD' | 'KES'; debitCents: number; creditCents: number; debitBalanceCents: number; creditBalanceCents: number; }
 interface TrialBalanceCurrency { currency: 'USD' | 'KES'; totalDebitCents: number; totalCreditCents: number; isBalanced: boolean; }
@@ -1010,7 +1010,7 @@ export function PaymentsView({ activeOrg, activeRole, onNotify }: PaymentsViewPr
                 {period.status==='CLOSED' && (['OWNER','AGENCY_OWNER','ADMIN','AGENCY_ADMIN'].includes(activeRole)) && <button type="button" disabled={periodSaving} onClick={()=>reopenAccountingPeriod(period.id)} className="text-xs font-medium text-amber-700 disabled:opacity-50">Reopen month</button>}
               </div>)}
             </div>
-            {accountingPeriodEvents.length>0 && <details className="border-t pt-3"><summary className="cursor-pointer text-xs font-semibold text-slate-700">Period audit history ({accountingPeriodEvents.length})</summary><div className="mt-2 space-y-2">{accountingPeriodEvents.slice(0,20).map(event=><div key={event.id} className="text-[11px] text-slate-600"><span className="font-semibold">{event.action}</span> · {formatDate(event.createdAt)} · {event.reason}</div>)}</div></details>}
+            {accountingPeriodEvents.length>0 && <details className="border-t pt-3"><summary className="cursor-pointer text-xs font-semibold text-slate-700">Period audit history ({accountingPeriodEvents.length})</summary><div className="mt-2 space-y-2">{accountingPeriodEvents.slice(0,20).map(row=><div key={row.event.id} className="text-[11px] text-slate-600"><span className="font-semibold">{row.event.action}</span> · {formatDate(row.event.createdAt)} · {row.performerName||'Former user'} · {row.event.reason}</div>)}</div></details>}
           </div>
           <div className="bg-white border border-slate-200 rounded-xl p-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
