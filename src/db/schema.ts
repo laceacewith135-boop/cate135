@@ -384,10 +384,15 @@ export const journalEntries = pgTable(
     description: text('description').notNull(),
     reference: text('reference').notNull().default(''),
     currency: text('currency').notNull(),
+    sourceType: text('source_type'),
+    sourceId: integer('source_id'),
     createdByUserId: integer('created_by_user_id').references(() => users.id, { onDelete: 'set null' }),
     createdAt: timestamp('created_at').defaultNow().notNull(),
   },
-  (table) => [uniqueIndex('journal_entries_org_number_idx').on(table.organizationId, table.entryNumber)],
+  (table) => [
+    uniqueIndex('journal_entries_org_number_idx').on(table.organizationId, table.entryNumber),
+    uniqueIndex('journal_entries_source_once_idx').on(table.organizationId, table.sourceType, table.sourceId),
+  ],
 );
 
 export const journalEntryLines = pgTable(
