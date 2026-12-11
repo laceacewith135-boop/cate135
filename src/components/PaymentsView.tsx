@@ -257,11 +257,13 @@ export function PaymentsView({ activeOrg, activeRole, onNotify }: PaymentsViewPr
   const loadReconciliation = useCallback(async () => {
     setReconLoading(true);
     try {
-      const [accountResult, rowResult] = await Promise.all([
+      const [accountResult, rowResult, expenseResult] = await Promise.all([
         apiRequest<{ accounts: BankAccountRow[] }>('/api/bank-reconciliation/accounts'),
         apiRequest<{ transactions: BankStatementRow[] }>('/api/bank-reconciliation/transactions'),
+        apiRequest<{ expenses: ExpenseRow[] }>('/api/expenses'),
       ]);
       setBankAccounts(accountResult.accounts);
+      setExpenses(expenseResult.expenses);
       setBankRows(rowResult.transactions);
       setSelectedBankAccount((current) => current || String(accountResult.accounts[0]?.id ?? ''));
     } catch (err) {
@@ -819,7 +821,7 @@ export function PaymentsView({ activeOrg, activeRole, onNotify }: PaymentsViewPr
                 <input required minLength={2} maxLength={100} placeholder="Account name (e.g. Main KES)" value={accountForm.name} onChange={e=>setAccountForm({...accountForm,name:e.target.value})} className="h-9 px-3 rounded border text-xs" />
                 <input maxLength={100} placeholder="Bank name" value={accountForm.bankName} onChange={e=>setAccountForm({...accountForm,bankName:e.target.value})} className="h-9 px-3 rounded border text-xs" />
                 <select value={accountForm.currency} onChange={e=>setAccountForm({...accountForm,currency:e.target.value as 'USD'|'KES'})} className="h-9 px-3 rounded border text-xs"><option value="KES">KES</option><option value="USD">USD</option></select>
-                <input inputMode="numeric" maxLength={4} pattern="\\d{0,4}" placeholder="Last 4 digits (optional)" value={accountForm.accountLast4} onChange={e=>setAccountForm({...accountForm,accountLast4:e.target.value.replace(/\\D/g,'').slice(0,4)})} className="h-9 px-3 rounded border text-xs" />
+                <input inputMode="numeric" maxLength={4} pattern="[0-9]{0,4}" placeholder="Last 4 digits (optional)" value={accountForm.accountLast4} onChange={e=>setAccountForm({...accountForm,accountLast4:e.target.value.replace(/[^0-9]/g,'').slice(0,4)})} className="h-9 px-3 rounded border text-xs" />
                 <div className="sm:col-span-2 lg:col-span-4 flex justify-end gap-2"><button type="button" onClick={()=>setAccountFormOpen(false)} className="h-8 px-3 border rounded text-xs">Cancel</button><button disabled={reconSaving} className="h-8 px-3 bg-blue-600 text-white rounded text-xs">{reconSaving?'Saving…':'Save Account'}</button></div>
               </form>
             )}
