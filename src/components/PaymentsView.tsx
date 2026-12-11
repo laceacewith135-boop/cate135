@@ -130,7 +130,7 @@ export function PaymentsView({ activeOrg, activeRole, onNotify }: PaymentsViewPr
   const [expenseFormOpen, setExpenseFormOpen] = useState(false);
   const [expenseSaving, setExpenseSaving] = useState(false);
   const [expenseForm, setExpenseForm] = useState({
-    description: '', category: 'OTHER', amount: '', currency: '' as '' | 'USD' | 'KES',
+    description: '', category: 'OTHER', amount: '', currency: 'KES' as 'USD' | 'KES',
     expenseDate: new Date().toISOString().slice(0, 10), paymentMethod: 'BANK_TRANSFER',
     vendor: '', reference: '', notes: '',
   });
@@ -148,7 +148,7 @@ export function PaymentsView({ activeOrg, activeRole, onNotify }: PaymentsViewPr
     packageId: '',
     title: '',
     amountDollars: '497.00',
-    currency: 'KES' as 'USD' | 'KES',
+    currency: '' as '' | 'USD' | 'KES',
     isRecurring: true,
     status: 'SENT' as 'DRAFT' | 'SENT' | 'PAID',
     dueDate: '',
