@@ -16,6 +16,23 @@ test('parses quoted bank CSV rows, KES values, credits and debits', () => {
   assert.equal(result.rows[1].amountCents, 350_050);
 });
 
+test('parses common M-PESA style Paid In and Withdrawn statement columns', () => {
+  const csv = [
+    'Completion Time,Details,Receipt No.,Paid In,Withdrawn,Balance',
+    '11/12/2026 10:35:22,"Customer payment, invoice 10",ABC123,5000.00,0.00,15000.00',
+    '11/12/2026 11:02:05,Office purchase,XYZ123,0.00,1250.50,13749.50',
+  ].join('\\n');
+  const result = parseBankStatementCsv(csv, 'KES');
+  assert.equal(result.errors.length, 0);
+  assert.equal(result.rows.length, 2);
+  assert.equal(result.rows[0].reference, 'ABC123');
+  assert.equal(result.rows[0].direction, 'CREDIT');
+  assert.equal(result.rows[0].amountCents, 500000);
+  assert.equal(result.rows[1].direction, 'DEBIT');
+  assert.equal(result.rows[1].amountCents, 125050);
+  assert.equal(result.rows[0].transactionDate.getUTCHours(), 10);
+});
+
 test('rejects malformed rows, unsupported currency and invalid amount precision', () => {
   const result = parseBankStatementCsv(
     'date,description,amount,currency\n2026-12-11,Client payment,100.001,KES\n2026-12-11,Wrong currency,20,USD\nnot-a-date,Missing date,10,KES',
