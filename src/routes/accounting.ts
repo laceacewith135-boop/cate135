@@ -995,7 +995,7 @@ router.get('/customer-statement', async (req: AuthRequest, res) => {
       return { ...line, balanceCents };
     });
     res.json({
-      customerName: business?.name ?? (contact ? [contact.firstName, contact.lastName].filter(Boolean).join(' ') : 'Customer'),
+      customerName: business?.name ?? (contact ? (contact.businessName || [contact.firstName, contact.lastName].filter(Boolean).join(' ')) : 'Customer'),
       generatedAt: new Date().toISOString(),
       lines: statementLines,
       totals: {
