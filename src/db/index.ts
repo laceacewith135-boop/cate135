@@ -222,6 +222,9 @@ export async function initDbSchema(): Promise<void> {
       CREATE INDEX IF NOT EXISTS idx_journal_entries_org_date ON journal_entries (organization_id, entry_date DESC);
       CREATE INDEX IF NOT EXISTS idx_journal_lines_org_account ON journal_entry_lines (organization_id, account_id, journal_entry_id);
       CREATE INDEX IF NOT EXISTS idx_journal_lines_entry ON journal_entry_lines (journal_entry_id);
+      ALTER TABLE journal_entries ADD COLUMN IF NOT EXISTS source_type TEXT;
+      ALTER TABLE journal_entries ADD COLUMN IF NOT EXISTS source_id INTEGER;
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_journal_entries_source_once ON journal_entries (organization_id, source_type, source_id);
     `);
 
     // Align persisted defaults with the supported local-first Ollama model.
