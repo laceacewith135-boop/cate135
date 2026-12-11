@@ -176,7 +176,7 @@ export function ledgerPostingMatchesBankRow(
   const creditTotal = lines.reduce((sum, line) => sum + line.creditCents, 0);
   if (debitTotal !== target.amountCents || creditTotal !== target.amountCents) return false;
   if (target.type === 'PAYMENT') {
-    return bank.direction === 'CREDIT' && sourceType === 'PAYSTACK_PAYMENT' &&
+    return bank.direction === 'CREDIT' && (sourceType === 'PAYSTACK_PAYMENT' || sourceType === 'MANUAL_RECEIPT') &&
       lines.some((line) => line.accountCode === '1010' && line.debitCents === target.amountCents && line.creditCents === 0) &&
       lines.some((line) => line.accountCode === '1100' && line.creditCents === target.amountCents && line.debitCents === 0);
   }
