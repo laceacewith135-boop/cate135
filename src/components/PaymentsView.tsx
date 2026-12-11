@@ -46,7 +46,9 @@ interface TrialBalanceCurrency { currency: 'USD' | 'KES'; totalDebitCents: numbe
 interface StatementRow { accountId: number; accountCode: string; accountName: string; amountCents: number; }
 interface IncomeStatementCurrency { currency: 'KES' | 'USD'; revenue: StatementRow[]; expenses: StatementRow[]; totalRevenueCents: number; totalExpenseCents: number; netIncomeCents: number; }
 interface BalanceSheetCurrency { currency: 'KES' | 'USD'; assets: StatementRow[]; liabilities: StatementRow[]; equity: StatementRow[]; currentEarningsCents: number; totalAssetsCents: number; totalLiabilitiesCents: number; totalEquityCents: number; totalLiabilitiesAndEquityCents: number; differenceCents: number; isBalanced: boolean; }
-interface FinancialStatementsPayload { period: { from: string; to: string }; incomeStatement: IncomeStatementCurrency[]; balanceSheet: BalanceSheetCurrency[]; basis: string; }
+interface CashFlowRow { accountCode: string; accountName: string; amountCents: number; }
+interface CashFlowCurrency { currency: 'KES' | 'USD'; operating: CashFlowRow[]; investing: CashFlowRow[]; financing: CashFlowRow[]; unclassified: CashFlowRow[]; operatingNetCents: number; investingNetCents: number; financingNetCents: number; unclassifiedNetCents: number; openingCashCents: number; netChangeCents: number; closingCashCents: number; ledgerCashBalanceCents: number; isReconciled: boolean; }
+interface FinancialStatementsPayload { period: { from: string; to: string }; incomeStatement: IncomeStatementCurrency[]; balanceSheet: BalanceSheetCurrency[]; cashFlowStatement: CashFlowCurrency[]; basis: string; }
 interface JournalLineDraft { accountId: string; description: string; debit: string; credit: string; }
 interface JournalEntryRow { id: number; entryNumber: string; entryDate: string; description: string; reference: string; currency: 'USD' | 'KES'; lines: Array<{ id: number; accountId: number; debitCents: number; creditCents: number; account: ChartAccountRow }> }
 
@@ -823,6 +825,18 @@ export function PaymentsView({ activeOrg, activeRole, onNotify }: PaymentsViewPr
                     <div className="border-t-2 border-slate-300 pt-3 flex justify-between font-bold"><span>Liabilities + equity</span><span>{formatCurrency(report.totalLiabilitiesAndEquityCents,report.currency)}</span></div>
                     {!report.isBalanced&&<p className="text-rose-700 bg-rose-50 rounded p-2">Unbalanced by {formatCurrency(Math.abs(report.differenceCents),report.currency)}. Review journal completeness and account classifications.</p>}
                     {report.assets.length===0&&report.liabilities.length===0&&report.equity.length===0&&report.currentEarningsCents===0&&<p className="text-slate-500 py-3">No posted balance sheet activity as at this date.</p>}
+                  </div>
+                </div>)}
+              </div>
+              <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+                {financialStatements.cashFlowStatement.map(report=><div key={report.currency} className="bg-white border border-slate-200 rounded-xl p-4">
+                  <div className="flex justify-between gap-3"><h3 className="text-sm font-semibold text-slate-900">{report.currency} · Cash Flow Statement</h3><span className={report.isReconciled?'text-emerald-700':'text-rose-700'}>{report.isReconciled?'Reconciled':'Check cash balance'}</span></div>
+                  <p className="text-[11px] text-slate-500 mt-1">For {financialStatements.period.from} to {financialStatements.period.to} · Direct cash movements from posted journals</p>
+                  <div className="mt-4 space-y-3 text-xs">
+                    {([{title:'Operating activities',rows:report.operating,total:report.operatingNetCents},{title:'Investing activities',rows:report.investing,total:report.investingNetCents},{title:'Financing activities',rows:report.financing,total:report.financingNetCents},{title:'Unclassified movements',rows:report.unclassified,total:report.unclassifiedNetCents}] as const).map(section=><div key={section.title}><div className="font-semibold text-slate-700">{section.title}</div>{section.rows.map(row=><div key={row.accountCode+row.accountName} className="flex justify-between gap-3 py-1"><span>{row.accountCode} · {row.accountName}</span><span>{formatCurrency(row.amountCents,report.currency)}</span></div>)}<div className="border-t pt-1 flex justify-between font-medium"><span>Net {section.title.toLowerCase()}</span><span>{formatCurrency(section.total,report.currency)}</span></div></div>)}
+                    <div className="border-t-2 border-slate-300 pt-3 space-y-2"><div className="flex justify-between"><span>Opening cash and bank</span><span>{formatCurrency(report.openingCashCents,report.currency)}</span></div><div className="flex justify-between"><span>Net change in cash</span><span>{formatCurrency(report.netChangeCents,report.currency)}</span></div><div className="flex justify-between font-bold"><span>Closing cash and bank</span><span>{formatCurrency(report.closingCashCents,report.currency)}</span></div></div>
+                    {!report.isReconciled&&<p className="text-rose-700 bg-rose-50 rounded p-2">Calculated closing cash differs from the cash and bank ledger balance ({formatCurrency(report.ledgerCashBalanceCents,report.currency)}). Review journal entries.</p>}
+                    {report.unclassified.length>0&&<p className="text-amber-800 bg-amber-50 rounded p-2">Some cash movements need account classification. Review the unclassified section before relying on this report.</p>}
                   </div>
                 </div>)}
               </div>
