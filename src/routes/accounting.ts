@@ -2,7 +2,7 @@ import { and, asc, desc, eq, inArray, lte } from 'drizzle-orm';
 import { Router } from 'express';
 import { z } from 'zod';
 import { db } from '../db/index.ts';
-import { chartOfAccounts, journalEntries, journalEntryLines } from '../db/schema.ts';
+import { chartOfAccounts, expenses, journalEntries, journalEntryLines } from '../db/schema.ts';
 import { calculateTrialBalance, validateJournalLines } from '../lib/general-ledger.ts';
 import {
   type AuthRequest,
@@ -164,6 +164,98 @@ router.post('/journal-entries', requireModuleAccess('payments', 'write'), requir
   } catch (error) {
     console.error('Post journal entry failed:', error);
     res.status(500).json({ error: 'Could not post journal entry. No partial journal was saved.' });
+  }
+});
+
+router.post('/journal-entries/post-expense/:expenseId', requireModuleAccess('payments', 'write'), requireRole(WRITE_ROLES), async (req: AuthRequest, res) => {
+  const expenseId = Number(req.params.expenseId);
+  if (!Number.isSafeInteger(expenseId) || expenseId <= 0) {
+    res.status(400).json({ error: 'Invalid expense ID.' });
+    return;
+  }
+  const organizationId = req.activeOrg!.id;
+  try {
+    const [expense] = await db.select().from(expenses)
+      .where(and(eq(expenses.id, expenseId), eq(expenses.organizationId, organizationId))).limit(1);
+    if (!expense) {
+      res.status(404).json({ error: 'Expense not found in this workspace.' });
+      return;
+    }
+    if (!['USD', 'KES'].includes(expense.currency) || !Number.isSafeInteger(expense.amountCents) || expense.amountCents <= 0) {
+      res.status(400).json({ error: 'This expense has an invalid amount or currency and cannot be posted.' });
+      return;
+    }
+    const expenseCodes: Record<string, string> = {
+      ADVERTISING: '5000', SOFTWARE: '5100', PAYROLL: '5200', CONTRACTORS: '5300',
+      TRAVEL: '5400', OFFICE: '5500', EQUIPMENT: '5600', TAXES: '5700',
+      FEES: '5800', OTHER: '5900',
+    };
+    const expenseCode = expenseCodes[expense.category];
+    const cashCode = expense.paymentMethod === 'CASH' ? '1000'
+      : ['CARD', 'BANK_TRANSFER', 'MOBILE_MONEY'].includes(expense.paymentMethod) ? '1010' : null;
+    if (!expenseCode || !cashCode) {
+      res.status(400).json({ error: 'Choose a supported expense category and payment method (Cash, Card, Bank Transfer or Mobile Money) before posting.' });
+      return;
+    }
+    await ensureDefaultAccounts(organizationId);
+    const [existing] = await db.select().from(journalEntries).where(and(
+      eq(journalEntries.organizationId, organizationId),
+      eq(journalEntries.sourceType, 'EXPENSE'),
+      eq(journalEntries.sourceId, expense.id),
+    )).limit(1);
+    if (existing) {
+      res.json({ entry: existing, alreadyPosted: true });
+      return;
+    }
+    const accounts = await db.select().from(chartOfAccounts).where(and(
+      eq(chartOfAccounts.organizationId, organizationId),
+      inArray(chartOfAccounts.code, [expenseCode, cashCode]),
+      eq(chartOfAccounts.isActive, true),
+    ));
+    const expenseAccount = accounts.find((account) => account.code === expenseCode);
+    const cashAccount = accounts.find((account) => account.code === cashCode);
+    if (!expenseAccount || !cashAccount) {
+      res.status(409).json({ error: 'The required chart-of-accounts entries are unavailable or inactive.' });
+      return;
+    }
+    const entry = await db.transaction(async (tx) => {
+      const [created] = await tx.insert(journalEntries).values({
+        organizationId,
+        entryNumber: 'PENDING-' + Date.now() + '-' + expense.id,
+        entryDate: expense.expenseDate,
+        description: 'Expense: ' + expense.description,
+        reference: expense.reference || 'EXP-' + expense.id,
+        currency: expense.currency,
+        sourceType: 'EXPENSE',
+        sourceId: expense.id,
+        createdByUserId: req.authUser!.id,
+      }).onConflictDoNothing().returning();
+      if (!created) return null;
+      const entryNumber = 'JE-' + expense.expenseDate.getUTCFullYear() + '-' + String(created.id).padStart(6, '0');
+      const [numbered] = await tx.update(journalEntries).set({ entryNumber })
+        .where(and(eq(journalEntries.id, created.id), eq(journalEntries.organizationId, organizationId))).returning();
+      const lines = await tx.insert(journalEntryLines).values([
+        { organizationId, journalEntryId: numbered.id, accountId: expenseAccount.id, description: expense.description, debitCents: expense.amountCents, creditCents: 0 },
+        { organizationId, journalEntryId: numbered.id, accountId: cashAccount.id, description: 'Paid by ' + expense.paymentMethod.toLowerCase().replace('_', ' '), debitCents: 0, creditCents: expense.amountCents },
+      ]).returning();
+      return { ...numbered, lines };
+    });
+    if (!entry) {
+      const [posted] = await db.select().from(journalEntries).where(and(
+        eq(journalEntries.organizationId, organizationId),
+        eq(journalEntries.sourceType, 'EXPENSE'),
+        eq(journalEntries.sourceId, expense.id),
+      )).limit(1);
+      if (posted) {
+        res.json({ entry: posted, alreadyPosted: true });
+        return;
+      }
+      throw new Error('Expense journal could not be created.');
+    }
+    res.status(201).json({ entry, alreadyPosted: false });
+  } catch (error) {
+    console.error('Post expense to ledger failed:', error);
+    res.status(500).json({ error: 'Could not post this expense to the ledger. No partial journal was saved.' });
   }
 });
 
