@@ -799,7 +799,7 @@ export const aiRuns = pgTable('ai_runs', {
   taskType: text('task_type').notNull().default('AGENCY_CHAT'),
   prompt: text('prompt').notNull(),
   responseText: text('response_text').notNull().default(''),
-  provider: text('provider').notNull().default('GEMINI'),
+  provider: text('provider').notNull().default('OLLAMA'),
   model: text('model').notNull().default('qwen3:1.7b'),
   status: text('status').notNull().default('SUCCEEDED'),
   durationMs: integer('duration_ms').notNull().default(0),
@@ -939,7 +939,7 @@ export const websites = pgTable(
       .notNull()
       .default({
         enabled: true,
-        botName: 'Gemini Concierge',
+        botName: 'Local AI Concierge',
         greeting: 'Hi! How can I help you with our services, pricing, or booking a consultation?',
         collectLeads: true,
         bookAppointments: true,
