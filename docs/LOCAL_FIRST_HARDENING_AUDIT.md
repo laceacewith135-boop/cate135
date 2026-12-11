@@ -37,7 +37,7 @@ The existing application has a broad set of agency modules and is being improved
 
 **Baseline finding:** The advertised Ollama service defaulted to Gemini and used Gemini/Groq APIs rather than a local Ollama runtime.
 
-**Branch change:** Implemented local Ollama model discovery through `/api/tags` and chat through `/api/chat`, including timeout/cancellation handling, response parsing and tool-call parsing. Removed the Gemini provider adapter and cloud fallback from this AI service. The default endpoint is `http://127.0.0.1:11434`; default model is `qwen3:1.7b`. AI screens now show local model status and list models reported by Ollama. If Ollama is unavailable, the standard drafting helper labels its deterministic output as a template rather than an AI response.
+**Branch change:** Implemented local-only Ollama model discovery through `/api/tags` and chat through `/api/chat`, including timeout/cancellation handling, response parsing and tool-call parsing. Removed the Gemini provider adapter and cloud fallback from this AI service. The default endpoint is `http://127.0.0.1:11434`; default model is `qwen3:1.7b`. Remote AI endpoints are rejected, including HTTPS endpoints and environment-configured remote hosts. AI screens now show local model status and list models reported by Ollama. If Ollama is unavailable, the standard drafting helper labels its deterministic output as a template rather than an AI response.
 
 **Tests added/updated:** Local Ollama status, chat request and tool-call parsing tests; model default assertions updated.
 
@@ -67,6 +67,16 @@ The existing application has a broad set of agency modules and is being improved
 
 **Branch change:** Removed preset database passwords. Setup now copies the example environment without generating or silently setting unused PostgreSQL credentials. Existing `.env` files are preserved.
 
+### P1 — Dependency installation had an esbuild peer conflict
+
+**File:** `package.json`
+
+**Finding:** The root project pinned esbuild 0.25 while Vite 8 declares an optional peer range of esbuild 0.27/0.28. npm rejected the dependency tree before tests could run.
+
+**Branch change:** Removed the unnecessary root esbuild pin so Vite and Drizzle Kit can resolve their compatible esbuild dependency versions independently. Removed the unused Gemini SDK after the cloud adapter was removed.
+
+**Verification still required:** Confirm npm dependency installation succeeds on CI and Windows.
+
 ### P1 — Local database backups must not be committed
 
 **File:** `.gitignore`
@@ -82,7 +92,7 @@ The existing application has a broad set of agency modules and is being improved
 
 ## Remaining work and release gates
 
-1. Run `npm test`, `npm run lint`, and `npm run build`; resolve every failure.
+1. Run `npm test`, `npm run lint`, and `npm run build`; resolve every failure. CI initially exposed missing lockfile caching and an npm peer-dependency conflict; the workflow and package manifest have been corrected, and the latest run is pending.
 2. Test local Ollama status, model selection, chat, tool calls, timeouts, cancellation and unavailable-model behavior.
 3. Test PGlite persistence after restart, failed-open preservation, backup and restore.
 4. Review registration policy, password reset delivery, session lifecycle, CSRF/origin protections, encryption key setup and multi-tenant access boundaries.
@@ -101,4 +111,4 @@ The existing application has a broad set of agency modules and is being improved
 
 ## Verification statement
 
-**No test suite, build, Windows PowerShell script, live Ollama request, or backup/restore drill has been run as part of these GitHub edits.** The changes are committed but not yet release-verified. Static code inspection is not a substitute for runtime testing or a security assessment.
+**No test suite, build, Windows PowerShell script, live Ollama request, or backup/restore drill has yet completed successfully as part of these GitHub edits.** The changes are committed but not yet release-verified. Static code inspection is not a substitute for runtime testing or a security assessment.
