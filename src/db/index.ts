@@ -167,15 +167,17 @@ export async function initDbSchema(): Promise<void> {
         direction TEXT NOT NULL CHECK (direction IN ('CREDIT', 'DEBIT')),
         amount_cents INTEGER NOT NULL CHECK (amount_cents > 0),
         currency TEXT NOT NULL CHECK (currency IN ('USD', 'KES')),
-        match_type TEXT NOT NULL DEFAULT 'UNMATCHED' CHECK (match_type IN ('UNMATCHED', 'PAYMENT', 'EXPENSE', 'IGNORED')),
+        match_type TEXT NOT NULL DEFAULT 'UNMATCHED',
         matched_record_id INTEGER,
         matched_at TIMESTAMP,
         created_at TIMESTAMP NOT NULL DEFAULT NOW(),
         UNIQUE (bank_account_id, fingerprint)
       );
+      ALTER TABLE bank_statement_transactions DROP CONSTRAINT IF EXISTS bank_statement_transactions_match_type_check;
+      ALTER TABLE bank_statement_transactions ADD CONSTRAINT bank_statement_transactions_match_type_check CHECK (match_type IN ('UNMATCHED', 'PAYMENT', 'INVOICE', 'EXPENSE', 'IGNORED'));
       CREATE INDEX IF NOT EXISTS idx_bank_statement_org_date ON bank_statement_transactions (organization_id, transaction_date DESC);
       CREATE INDEX IF NOT EXISTS idx_bank_statement_account_match ON bank_statement_transactions (bank_account_id, match_type);
-      CREATE UNIQUE INDEX IF NOT EXISTS idx_bank_statement_unique_ledger_match ON bank_statement_transactions (organization_id, match_type, matched_record_id) WHERE match_type IN ('PAYMENT', 'EXPENSE') AND matched_record_id IS NOT NULL;
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_bank_statement_unique_ledger_match ON bank_statement_transactions (organization_id, match_type, matched_record_id) WHERE match_type IN ('PAYMENT', 'INVOICE', 'EXPENSE') AND matched_record_id IS NOT NULL;
     `);
 
     // Align persisted defaults with the supported local-first Ollama model.
