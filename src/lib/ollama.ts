@@ -139,7 +139,7 @@ export interface OllamaStatusResult {
 }
 
 export async function checkOllamaStatus(customBaseUrl?: string): Promise<OllamaStatusResult> {
-  const baseUrl = (customBaseUrl || getConfiguredOllamaBaseUrl()).replace(/\\/+$/, '');
+  const baseUrl = (customBaseUrl || getConfiguredOllamaBaseUrl()).replace(/\/+$/, '');
   const defaultModel = getConfiguredOllamaModel();
   try {
     const response = await fetch(`${baseUrl}/api/tags`, { signal: AbortSignal.timeout(3000) });
@@ -429,7 +429,7 @@ export async function chatWithOllama(params: {
 }): Promise<OllamaChatResult> {
   const startedAt = Date.now();
   const model = sanitizeOllamaModelName(params.model);
-  const baseUrl = (params.baseUrl || getConfiguredOllamaBaseUrl()).replace(/\\/+$/, '');
+  const baseUrl = (params.baseUrl || getConfiguredOllamaBaseUrl()).replace(/\/+$/, '');
 
   if (params.signal?.aborted) {
     return { ok: false, baseUrl, model, error: 'Cancelled before execution.', aborted: true, durationMs: Date.now() - startedAt };
