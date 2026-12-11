@@ -31,13 +31,13 @@ interface ToolExecution {
   };
 }
 
-export function GeminiEmployeeWidget({ currentUserEmail = 'laceacewith135@gmail.com', onNavigate }: { currentUserEmail?: string; onNavigate?: (section: string) => void }) {
+export function GeminiEmployeeWidget({ currentUserEmail = 'Agency Owner', onNavigate }: { currentUserEmail?: string; onNavigate?: (section: string) => void }) {
   const [isOpen, setIsOpen] = useState(false);
   const [messages, setMessages] = useState<ChatMessage[]>([
     {
       id: 'welcome-1',
       role: 'assistant',
-      content: `Hello! I am your signed-in Gemini AI Employee (${currentUserEmail}). I have full access to manage your LocalGrowth OS pipelines, CRM leads, Google Business Profile, calendar scheduling, and multi-page website studio. How can I help you scale today?`,
+      content: `Hello! I am your Local AI Employee (${currentUserEmail}). I can help with your agency workspace, prepare content, review records and propose actions. Actions that need approval will wait for your confirmation. How can I help today?`,
       createdAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
     },
   ]);
@@ -97,7 +97,7 @@ export function GeminiEmployeeWidget({ currentUserEmail = 'laceacewith135@gmail.
         method: 'POST',
         body: JSON.stringify({
           prompt: promptText,
-          model: 'gemini-4-hydrogen',
+          model: 'qwen3:1.7b',
         }),
       });
 
@@ -119,7 +119,7 @@ export function GeminiEmployeeWidget({ currentUserEmail = 'laceacewith135@gmail.
       const errorMsg: ChatMessage = {
         id: `err-${Date.now()}`,
         role: 'assistant',
-        content: `Error communicating with Gemini: ${err instanceof Error ? err.message : 'Unknown error'}`,
+        content: `Error communicating with local AI: ${err instanceof Error ? err.message : 'Unknown error'}`,
         createdAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       };
       setMessages((prev) => [...prev, errorMsg]);
@@ -141,7 +141,7 @@ export function GeminiEmployeeWidget({ currentUserEmail = 'laceacewith135@gmail.
   };
 
   return (
-    <aside aria-label="Gemini AI Employee" className="fixed bottom-5 right-5 z-50 flex flex-col items-end">
+    <aside aria-label="Local AI Employee" className="fixed bottom-5 right-5 z-50 flex flex-col items-end">
       {!isOpen ? (
         <button
           onClick={() => setIsOpen(true)}
@@ -169,7 +169,7 @@ export function GeminiEmployeeWidget({ currentUserEmail = 'laceacewith135@gmail.
               <div>
                 <h3 className="text-xs font-semibold flex items-center gap-1.5">
                   Gemini AI Employee
-                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-400 font-mono">Gemini 4</span>
+                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-400 font-mono">Local Ollama</span>
                 </h3>
                 <p className="text-[10px] text-slate-400 truncate max-w-[220px]">{currentUserEmail}</p>
               </div>
@@ -238,7 +238,7 @@ export function GeminiEmployeeWidget({ currentUserEmail = 'laceacewith135@gmail.
             {loading && (
               <div className="flex items-center gap-2 text-xs text-slate-500 bg-white border border-slate-200 px-3 py-2 rounded-xl w-fit shadow-xs">
                 <Sparkles className="w-3.5 h-3.5 text-emerald-500 animate-spin" />
-                <span>Gemini is analyzing & executing tasks...</span>
+                <span>Local AI is preparing your response...</span>
               </div>
             )}
             <div ref={messagesEndRef} />
@@ -272,7 +272,7 @@ export function GeminiEmployeeWidget({ currentUserEmail = 'laceacewith135@gmail.
               type="text"
               value={inputVal}
               onChange={(e) => setInputVal(e.target.value)}
-              placeholder="Ask Gemini AI Employee..."
+              placeholder="Ask your Local AI Employee..."
               className="flex-1 px-3.5 py-2 text-xs rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-slate-900/20"
             />
             <button
