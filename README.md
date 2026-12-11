@@ -1,49 +1,102 @@
 # LocalGrowth OS
 
-Self-hosted, free-first marketing agency operating system designed for agencies serving US local service businesses (Roofing, Plumbing, HVAC, Electrical, Dental).
+A self-hosted agency management system for local service businesses and the teams that serve them. The application includes CRM, sales pipeline, tasks, calendar, campaigns, social planning, reputation, websites, client portal, reporting, payments, integrations, automation and an AI employee workspace.
 
-## Architecture Overview
+The goal of this branch is to make the existing application safer and genuinely local-first while preserving its existing modules.
 
-- **Frontend**: React 19, TypeScript, Tailwind CSS v4, Lucide Icons (`src/components/*`)
-- **Backend**: Node.js + Express (`server.ts`, `src/routes/*`)
-- **Database & ORM**: PostgreSQL + Drizzle ORM (`src/db/schema.ts`, `src/db/index.ts`, `src/db/drizzle.config.ts`)
-- **Local AI**: Ollama (`qwen3:4b`) via `http://127.0.0.1:11434` (`src/lib/ollama.ts`, `src/routes/ai.ts`)
-- **Authentication & Security**:
-  - Dual authentication: Local self-hosted Email/Password (`scrypt` salted password hashing + SHA-256 hashed 24-hour Bearer sessions + password reset workflow) and optional Google Sign-In
-  - Multi-tenant organization isolation enforced server-side (`X-Organization-Id` validated against `organization_memberships`)
-  - 6-tier RBAC (`OWNER`, `ADMIN`, `MANAGER`, `SALES_REP`, `MARKETING_SPECIALIST`, `CLIENT`)
+## Current architecture
 
-## Windows 10/11 Local Setup (PowerShell)
+- **Frontend:** React, TypeScript, Tailwind CSS.
+- **Backend:** Node.js + Express.
+- **Database:** embedded PGlite (PostgreSQL-compatible) stored in `./localgrowth_pgdata`. The current runtime does not connect to the PostgreSQL container in `docker-compose.yml`.
+- **ORM/schema:** Drizzle ORM and the checked-in SQL migration.
+- **Local AI:** Ollama at `http://127.0.0.1:11434`, using the locally installed model configured by `OLLAMA_MODEL`. Default: `qwen3:1.7b`.
+- **Authentication:** local email/password registration and login, hashed passwords and hashed bearer sessions; Google sign-in remains an optional integration.
 
-### Prerequisites
-- [Node.js 20+](https://nodejs.org/)
-- [Docker Desktop for Windows](https://www.docker.com/products/docker-desktop/) (running)
-- [Ollama for Windows](https://ollama.com/download/windows) (for the local `qwen3:4b` AI Assistant)
+**Important:** Google Ads, Google Business Profile, email delivery, social publishing, payment processing and other third-party services require their own supported credentials and internet access. They are not offline features. LocalGrowth OS should not report an external action as successful unless the provider confirms it.
 
-### 1. Pull the Local AI Model
-```powershell
-ollama pull qwen3:4b
-ollama serve
-```
-*(If the Ollama desktop app is already running in your Windows system tray, `ollama serve` is already active on `http://127.0.0.1:11434`.)*
+## Windows 10/11 setup (PowerShell)
 
-### 2. Initial Setup
+### Requirements
+
+- Node.js 20 or newer.
+- PowerShell.
+- Ollama is optional for the core agency application and required only for local AI features.
+
+Docker Desktop and a separate PostgreSQL server are not required by the current PGlite runtime.
+
+### 1. Install the application
+
+Open PowerShell in the repository folder:
+
 ```powershell
 .\setup.ps1
 ```
-This checks Node.js and Docker, creates `.env` from `.env.example`, and installs npm dependencies.
 
-Open `.env` and set matching local database passwords for both `SQL_PASSWORD` and `SQL_ADMIN_PASSWORD` (for example, any local password you choose).
+The setup script checks Node.js, creates `.env` from `.env.example` without overwriting an existing file, and installs dependencies.
 
-### 3. Start LocalGrowth OS
+### 2. Start LocalGrowth OS
+
 ```powershell
 .\start.ps1
 ```
-This starts PostgreSQL (`localhost:5432`) and Mailpit (`localhost:8025`) via Docker Compose, waits for PostgreSQL health, pushes the Drizzle schema, and launches the app at `http://localhost:3000`.
 
-### 4. Stop, Backup, and Restore
+Open [http://localhost:3000](http://localhost:3000). Create your own account through the registration screen. Startup no longer creates a predictable administrator account.
+
+The local database is stored in `localgrowth_pgdata`. Do not delete this folder: it contains your workspace data.
+
+### 3. Enable local AI (optional)
+
+Install Ollama for Windows from [ollama.com](https://ollama.com), then open PowerShell:
+
 ```powershell
-.\stop.ps1
-.\backup.ps1
-.\restore.ps1 -BackupFile .\backups\localgrowth-backup-YYYYMMDD-HHMMSS.sql
+ollama pull qwen3:1.7b
+ollama list
 ```
+
+Ollama normally runs in the background at `http://127.0.0.1:11434`. If it is not running, start it with:
+
+```powershell
+ollama serve
+```
+
+The AI status screen should report the models actually installed in the local Ollama runtime. The default AI path does not silently fall back to Gemini or Groq.
+
+### 4. Stop and back up your data
+
+Stop LocalGrowth OS with Ctrl+C in the PowerShell window running it. Confirm it has fully stopped, then run:
+
+```powershell
+.\backup.ps1
+```
+
+This creates a timestamped ZIP backup of the local PGlite data directory in `backups\`. Keep a second copy on a separate drive. Do not back up a live database directory.
+
+### 5. Restore a backup
+
+Stop LocalGrowth OS completely, then run:
+
+```powershell
+.\restore.ps1 -BackupFile .\backups\localgrowth-pglite-YYYYMMDD-HHMMSS.zip
+```
+
+The restore script asks for confirmation and saves a pre-restore copy of the current database before replacing it. Start the app afterward and verify your records. Never delete the backup until the restored data has been checked.
+
+## Database architecture note
+
+The runtime currently uses PGlite, while historical setup files and Docker Compose configuration also describe PostgreSQL. This branch aligns the Windows setup and backup workflow with the runtime PGlite implementation. The old Docker Compose file and PostgreSQL-oriented Drizzle Kit configuration are retained for investigation until a complete, tested database migration decision is made. Do not run PostgreSQL migration commands against an existing PGlite data directory.
+
+## Development commands
+
+```powershell
+npm run dev
+npm run build
+npm run lint
+npm test
+```
+
+Run these commands in the repository root. A successful static audit or a test file existing does not mean the tests have passed; record actual command output when validating a release.
+
+## Local-first hardening status
+
+See [docs/LOCAL_FIRST_HARDENING_AUDIT.md](docs/LOCAL_FIRST_HARDENING_AUDIT.md) for confirmed findings, risk levels, implementation order and acceptance criteria. This branch is under development and is not yet a release-ready build.
