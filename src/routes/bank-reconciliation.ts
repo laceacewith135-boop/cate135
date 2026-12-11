@@ -136,12 +136,12 @@ router.post('/transactions/:id/match', requireModuleAccess('payments', 'write'),
       return;
     }
 
-    let targetRow: { amountCents: number; currency: string; status?: string; paymentMethod?: string } | undefined;
+    let targetRow: { amountCents: number; currency: string; status?: string; paymentMethod?: string; provider?: string } | undefined;
     if (target.data.type === 'PAYMENT') {
       const [payment] = await db.select().from(paymentTransactions)
         .where(and(eq(paymentTransactions.id, target.data.recordId), eq(paymentTransactions.organizationId, req.activeOrg!.id)))
         .limit(1);
-      if (payment && ['PAYSTACK', 'MANUAL'].includes(payment.provider)) targetRow = { amountCents: payment.amountCents, currency: payment.currency, status: payment.status };
+      if (payment && ['PAYSTACK', 'MANUAL'].includes(payment.provider)) targetRow = { amountCents: payment.amountCents, currency: payment.currency, status: payment.status, provider: payment.provider };
     } else {
       const [expense] = await db.select().from(expenses)
         .where(and(eq(expenses.id, target.data.recordId), eq(expenses.organizationId, req.activeOrg!.id)))
