@@ -95,8 +95,12 @@ export async function initDbSchema(): Promise<void> {
           if (trimmed) {
             try {
               await client.query(trimmed);
-            } catch {
-              // ignore table exists or relation warnings
+            } catch (migrationError) {
+              // Never continue with a partially-created schema. Preserve the data
+              // directory and stop so the operator can back it up and investigate.
+              throw new Error(
+                `Initial schema statement failed; database startup stopped without deleting existing data. Statement: ${trimmed.slice(0, 120)}. Cause: ${migrationError instanceof Error ? migrationError.message : String(migrationError)}`,
+              );
             }
           }
         }
@@ -107,7 +111,7 @@ export async function initDbSchema(): Promise<void> {
     await client.query(`
       ALTER TABLE websites
         ADD COLUMN IF NOT EXISTS chatbot_config jsonb NOT NULL DEFAULT '{}'::jsonb;
-    `).catch(() => {});
+    `);
 
     // Ensure multi-tenant and lookup indexes exist on both PGlite and PostgreSQL
     await client.query(`
@@ -131,7 +135,7 @@ export async function initDbSchema(): Promise<void> {
       CREATE INDEX IF NOT EXISTS idx_website_media_org_created ON website_media (organization_id, created_at DESC);
       CREATE INDEX IF NOT EXISTS idx_forms_org_updated ON forms (organization_id, updated_at DESC);
       CREATE INDEX IF NOT EXISTS idx_form_submissions_form_created ON form_submissions (form_id, created_at DESC);
-    `).catch(() => {});
+    `);
 
     // New installations create their first owner through the registration flow.
     // Never create a predictable administrator account or password during startup.
