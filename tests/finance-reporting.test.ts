@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { buildMonthlyRecordedCashMovement, summariseBankReconciliation } from '../src/lib/finance-reporting.ts';
+import { buildMonthlyRecordedCashMovement, summariseBankReconciliation, summariseExpensesByCategory } from '../src/lib/finance-reporting.ts';
 
 const date = (value: string) => new Date(value);
 
@@ -40,4 +40,17 @@ test('bank reconciliation summaries count matched, unmatched and ignored lines b
   assert.equal(usd.importedCount, 1);
   assert.equal(usd.matchedCount, 1);
   assert.equal(usd.debitCents, 3000);
+});
+
+test('expense category totals stay separated by currency and date range', () => {
+  const result = summariseExpensesByCategory([
+    { category: 'SOFTWARE', currency: 'USD', amountCents: 5000, expenseDate: date('2026-12-01T12:00:00Z') },
+    { category: 'SOFTWARE', currency: 'USD', amountCents: 2500, expenseDate: date('2026-12-02T12:00:00Z') },
+    { category: 'SOFTWARE', currency: 'KES', amountCents: 80000, expenseDate: date('2026-12-03T12:00:00Z') },
+    { category: 'RENT', currency: 'KES', amountCents: 90000, expenseDate: date('2026-11-30T12:00:00Z') },
+  ], date('2026-12-01T00:00:00Z'), date('2026-12-31T23:59:59Z'));
+  assert.deepEqual(result, [
+    { category: 'SOFTWARE', currency: 'KES', amountCents: 80000, count: 1 },
+    { category: 'SOFTWARE', currency: 'USD', amountCents: 7500, count: 2 },
+  ]);
 });
