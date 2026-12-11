@@ -287,6 +287,8 @@ router.get(
           cashRows.push([month.month, currency, values.inflowCents / 100, values.outflowCents / 100, values.netCents / 100]);
         }
       }
+      const expenseCategoryRows: Array<Array<string | number>> = [['Expense category', 'Currency', 'Transactions', 'Total amount']];
+      for (const row of s.expensesByCategory) expenseCategoryRows.push([row.category, row.currency, row.count, row.amountCents / 100]);
       const reconciliationRows: Array<Array<string | number>> = [['Currency', 'Imported lines', 'Matched', 'Unmatched', 'Ignored', 'Statement credits', 'Statement debits', 'Unmatched credits', 'Unmatched debits']];
       for (const row of s.reconciliationByCurrency) {
         reconciliationRows.push([row.currency, row.importedCount, row.matchedCount, row.unmatchedCount, row.ignoredCount, row.creditCents / 100, row.debitCents / 100, row.unmatchedCreditCents / 100, row.unmatchedDebitCents / 100]);
@@ -295,6 +297,7 @@ router.get(
 <Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet" xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet" xmlns:html="http://www.w3.org/TR/REC-html40">
 ${excelWorksheet('Summary', summaryRows)}
 ${excelWorksheet('Cash Movement', cashRows)}
+${excelWorksheet('Expense Categories', expenseCategoryRows)}
 ${excelWorksheet('Reconciliation', reconciliationRows)}
 </Workbook>`;
       res.setHeader('Content-Type', 'application/vnd.ms-excel; charset=utf-8');
@@ -337,6 +340,7 @@ router.get(
         metric: `Recorded cash movement ${month.month} ${currency} (inflow / outflow / net)`,
         value: [month[currency].inflowCents, month[currency].outflowCents, month[currency].netCents].map((amount) => (amount / 100).toFixed(2)).join(' / '),
       }))),
+      ...s.expensesByCategory.map((row) => ({ metric: `Expense category: ${row.category} (${row.currency}, ${row.count} transactions)`, value: (row.amountCents / 100).toFixed(2) })),
       ...s.reconciliationByCurrency.flatMap((row) => [
         { metric: `Bank statement lines imported (${row.currency})`, value: String(row.importedCount) },
         { metric: `Bank statement lines matched (${row.currency})`, value: String(row.matchedCount) },
