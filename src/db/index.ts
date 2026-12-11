@@ -137,6 +137,28 @@ export async function initDbSchema(): Promise<void> {
       CREATE INDEX IF NOT EXISTS idx_credit_notes_org_invoice ON credit_notes (organization_id, invoice_id, credit_date);
     `);
 
+    // Customer cash/bank refunds remain separate from receivable credit notes.
+    await client.query(`
+      CREATE TABLE IF NOT EXISTS customer_refunds (
+        id SERIAL PRIMARY KEY,
+        organization_id INTEGER NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+        invoice_id INTEGER NOT NULL REFERENCES invoices(id) ON DELETE RESTRICT,
+        credit_note_id INTEGER NOT NULL REFERENCES credit_notes(id) ON DELETE RESTRICT,
+        refund_number TEXT NOT NULL,
+        reason TEXT NOT NULL,
+        amount_cents INTEGER NOT NULL CHECK (amount_cents > 0),
+        currency TEXT NOT NULL CHECK (currency IN ('USD', 'KES')),
+        method TEXT NOT NULL CHECK (method IN ('CASH', 'BANK_TRANSFER', 'CARD', 'MOBILE_MONEY')),
+        reference TEXT NOT NULL DEFAULT '',
+        refund_date TIMESTAMP NOT NULL,
+        created_by_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+        created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+        UNIQUE (organization_id, refund_number)
+      );
+      CREATE INDEX IF NOT EXISTS idx_customer_refunds_org_invoice ON customer_refunds (organization_id, invoice_id, refund_date);
+      CREATE INDEX IF NOT EXISTS idx_customer_refunds_org_credit_note ON customer_refunds (organization_id, credit_note_id, refund_date);
+    `);
+
     // Organization-scoped expense ledger. Existing installations are upgraded safely.
     await client.query(`
       CREATE TABLE IF NOT EXISTS expenses (
