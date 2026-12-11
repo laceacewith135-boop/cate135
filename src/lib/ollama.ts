@@ -1,6 +1,3 @@
-import { lookup } from 'node:dns/promises';
-import { isIP } from 'node:net';
-import { isPrivateOrReservedIp } from './automation.ts';
 
 export const DEFAULT_OLLAMA_MODEL = 'qwen3:1.7b';
 export const DEFAULT_OLLAMA_BASE_URL = 'http://127.0.0.1:11434';
