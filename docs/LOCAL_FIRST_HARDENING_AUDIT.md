@@ -243,3 +243,22 @@ The existing application has a broad set of agency modules and is being improved
 
 
 **Additional automated test coverage added:** `tests/paystack.test.ts` now checks that USD invoices only accept USD checkout, KES invoices only accept KES checkout, and legacy invoices with unknown currency accept neither. These tests are committed but have not yet executed in CI.
+
+
+### Bank reconciliation — first working implementation
+
+**Implemented in this branch:**
+- Added organization-scoped bank account records. Only account name, bank name, currency, and optional last four digits are stored; no online banking credentials or full account numbers are requested.
+- Added statement-line storage with duplicate-import fingerprints and explicit CREDIT/DEBIT direction.
+- Added CSV import with a 1 MB file limit and 1,000-row limit. Import is all-or-nothing when any row is invalid.
+- Supports normalized signed-amount CSV files and common M-PESA-style columns: Completion Time, Details, Receipt No., Paid In, and Withdrawn. Dates accept ISO values or DD/MM/YYYY with optional time. Negative signed amounts are withdrawals; separate Paid In/Withdrawn columns are also supported.
+- Added exact matching only: bank credits can match successful Paystack payments or invoices already marked PAID; bank debits can match recorded CARD, BANK_TRANSFER, or MOBILE_MONEY expenses. Amount and currency must match exactly.
+- A ledger record cannot be reconciled to multiple statement lines; database uniqueness protects against concurrent duplicate matches. Users can undo a match or ignore an unmatched line.
+- All account, statement, and ledger lookups are scoped to the active organization.
+
+**Important limitations:**
+- This is a CSV-based reconciliation workflow, not a live bank feed or direct M-PESA API connection.
+- The CSV importer expects normalized column layouts. Each bank may export a different format; unsupported headers or ambiguous rows are rejected rather than guessed.
+- Matching does not automatically mark invoices paid, create expenses, or post journal entries. A paid invoice must already be marked PAID; a successful payment must already exist; an expense must already be recorded.
+- Opening balances, statement closing balances, reconciliation periods/locking, bank fees, transfers between own accounts, split/partial payments, and formal reconciliation certificates are not yet implemented.
+- Automated tests were added for CSV parsing, M-PESA-style credit/debit columns, duplicate-looking transactions, currency/amount/direction checks, and matching eligibility. GitHub Actions still needs to complete before these are verified as passing.
