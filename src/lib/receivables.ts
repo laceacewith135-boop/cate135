@@ -1,6 +1,6 @@
 export interface ReceivableAgingInput {
   invoiceId:number; invoiceNumber:string; title:string; customerName:string;
-  amountCents:number; paidCents:number; currency:string|null; dueAt:Date|null;
+  amountCents:number; paidCents:number; creditedCents?:number; currency:string|null; dueAt:Date|null;
   status:string; postedJournalEntryNumber:string|null;
 }
 export interface ReceivableAgingRow extends ReceivableAgingInput {
@@ -8,7 +8,7 @@ export interface ReceivableAgingRow extends ReceivableAgingInput {
   agingBucket:'CURRENT'|'1_30'|'31_60'|'61_90'|'90_PLUS'|'NO_DUE_DATE';
 }
 export function calculateReceivableAging(input:ReceivableAgingInput,asOf:Date):ReceivableAgingRow {
- const outstandingCents=Math.max(0,input.amountCents-input.paidCents);
+ const outstandingCents=Math.max(0,input.amountCents-input.paidCents-(input.creditedCents??0));
  let daysOverdue:number|null=null;
  let agingBucket:ReceivableAgingRow['agingBucket']='NO_DUE_DATE';
  if(input.dueAt){
