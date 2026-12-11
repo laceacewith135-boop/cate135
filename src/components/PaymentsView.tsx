@@ -40,6 +40,12 @@ interface ExpenseRow {
   vendor: string; reference: string; notes: string;
 }
 
+interface ChartAccountRow { id: number; code: string; name: string; accountType: string; normalBalance: string; isActive: boolean; }
+interface TrialBalanceRow { accountId: number; accountCode: string; accountName: string; accountType: string; currency: 'USD' | 'KES'; debitCents: number; creditCents: number; debitBalanceCents: number; creditBalanceCents: number; }
+interface TrialBalanceCurrency { currency: 'USD' | 'KES'; totalDebitCents: number; totalCreditCents: number; isBalanced: boolean; }
+interface JournalLineDraft { accountId: string; description: string; debit: string; credit: string; }
+interface JournalEntryRow { id: number; entryNumber: string; entryDate: string; description: string; reference: string; currency: 'USD' | 'KES'; lines: Array<{ id: number; accountId: number; debitCents: number; creditCents: number; account: ChartAccountRow }> }
+
 interface BankAccountRow { id: number; name: string; bankName: string; currency: 'USD' | 'KES'; accountLast4: string; isActive: boolean; }
 interface BankStatementRow { id: number; bankAccountId: number; transactionDate: string; description: string; reference: string; direction: 'CREDIT' | 'DEBIT'; amountCents: number; currency: 'USD' | 'KES'; matchType: 'UNMATCHED' | 'PAYMENT' | 'INVOICE' | 'EXPENSE' | 'IGNORED'; matchedRecordId: number | null; }
 
@@ -124,11 +130,25 @@ function formatDate(iso: string | null): string {
 }
 
 export function PaymentsView({ activeOrg, activeRole, onNotify }: PaymentsViewProps) {
-  const [tab, setTab] = useState<'invoices' | 'packages' | 'transactions' | 'expenses' | 'reconciliation'>('invoices');
+  const [tab, setTab] = useState<'invoices' | 'packages' | 'transactions' | 'expenses' | 'reconciliation' | 'accounting'>('invoices');
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
   const [loading, setLoading] = useState(true);
   const [data, setData] = useState<PaymentsPayload | null>(null);
   const [expenses, setExpenses] = useState<ExpenseRow[]>([]);
+  const [chartAccounts, setChartAccounts] = useState<ChartAccountRow[]>([]);
+  const [journalEntries, setJournalEntries] = useState<JournalEntryRow[]>([]);
+  const [trialBalance, setTrialBalance] = useState<{ rows: TrialBalanceRow[]; currencies: TrialBalanceCurrency[] }>({ rows: [], currencies: [] });
+  const [accountingLoading, setAccountingLoading] = useState(false);
+  const [journalFormOpen, setJournalFormOpen] = useState(false);
+  const [journalSaving, setJournalSaving] = useState(false);
+  const [journalDate, setJournalDate] = useState(new Date().toISOString().slice(0, 10));
+  const [journalDescription, setJournalDescription] = useState('');
+  const [journalReference, setJournalReference] = useState('');
+  const [journalCurrency, setJournalCurrency] = useState<'KES' | 'USD'>('KES');
+  const [journalLines, setJournalLines] = useState<JournalLineDraft[]>([
+    { accountId: '', description: '', debit: '', credit: '' },
+    { accountId: '', description: '', debit: '', credit: '' },
+  ]);
   const [expensesLoading, setExpensesLoading] = useState(false);
   const [expenseFormOpen, setExpenseFormOpen] = useState(false);
   const [expenseSaving, setExpenseSaving] = useState(false);
@@ -202,6 +222,68 @@ export function PaymentsView({ activeOrg, activeRole, onNotify }: PaymentsViewPr
   useEffect(() => {
     loadPayments();
   }, [loadPayments]);
+
+  const loadAccounting = useCallback(async () => {
+    setAccountingLoading(true);
+    try {
+      const accountResult = await apiRequest<{ accounts: ChartAccountRow[] }>('/api/accounting/accounts');
+      const [entryResult, balanceResult] = await Promise.all([
+        apiRequest<{ entries: JournalEntryRow[] }>('/api/accounting/journal-entries'),
+        apiRequest<{ rows: TrialBalanceRow[]; currencies: TrialBalanceCurrency[] }>('/api/accounting/trial-balance'),
+      ]);
+      setChartAccounts(accountResult.accounts);
+      setJournalEntries(entryResult.entries);
+      setTrialBalance({ rows: balanceResult.rows, currencies: balanceResult.currencies });
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Could not load the general ledger.', 'error');
+    } finally {
+      setAccountingLoading(false);
+    }
+  }, [activeOrg.id, onNotify]);
+
+  useEffect(() => {
+    if (tab === 'accounting') loadAccounting();
+  }, [tab, loadAccounting]);
+
+  async function saveJournalEntry(event: FormEvent) {
+    event.preventDefault();
+    const lines = journalLines.map((line) => ({
+      accountId: Number(line.accountId),
+      description: line.description,
+      debitCents: Math.round((Number(line.debit) || 0) * 100),
+      creditCents: Math.round((Number(line.credit) || 0) * 100),
+    }));
+    if (lines.some((line) => !Number.isSafeInteger(line.accountId) || line.accountId <= 0)) {
+      onNotify('Choose an account for every journal line.', 'error');
+      return;
+    }
+    setJournalSaving(true);
+    try {
+      await apiRequest('/api/accounting/journal-entries', {
+        method: 'POST',
+        body: JSON.stringify({
+          entryDate: journalDate + 'T12:00:00.000Z',
+          description: journalDescription,
+          reference: journalReference,
+          currency: journalCurrency,
+          lines,
+        }),
+      });
+      setJournalFormOpen(false);
+      setJournalDescription('');
+      setJournalReference('');
+      setJournalLines([
+        { accountId: '', description: '', debit: '', credit: '' },
+        { accountId: '', description: '', debit: '', credit: '' },
+      ]);
+      await loadAccounting();
+      onNotify('Balanced journal entry posted.', 'success');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Could not post journal entry.', 'error');
+    } finally {
+      setJournalSaving(false);
+    }
+  }
 
   const loadExpenses = useCallback(async () => {
     setExpensesLoading(true);
@@ -564,6 +646,7 @@ export function PaymentsView({ activeOrg, activeRole, onNotify }: PaymentsViewPr
                 { value: 'packages', label: 'Service Packages' },
                 { value: 'expenses', label: 'Expenses' },
                 { value: 'reconciliation', label: 'Bank Reconciliation' },
+                { value: 'accounting', label: 'General Ledger' },
               ]}
             />
 
@@ -578,6 +661,9 @@ export function PaymentsView({ activeOrg, activeRole, onNotify }: PaymentsViewPr
               </button>
             )}
 
+            {tab === 'accounting' && canManage && (
+              <button type="button" onClick={() => setJournalFormOpen((open) => !open)} className="h-9 px-3.5 rounded-lg bg-blue-600 text-white text-xs font-semibold"><Plus className="w-3.5 h-3.5 inline mr-1" />New Journal Entry</button>
+            )}
             {tab === 'reconciliation' && canManage && (
               <button type="button" onClick={() => setAccountFormOpen((open) => !open)} className="h-9 px-3.5 rounded-lg bg-blue-600 text-white text-xs font-semibold"><Plus className="w-3.5 h-3.5 inline mr-1" />Add Bank Account</button>
             )}
@@ -655,6 +741,42 @@ export function PaymentsView({ activeOrg, activeRole, onNotify }: PaymentsViewPr
 
       {loading || !data ? (
         <SkeletonRows rows={5} />
+      ) : tab === 'accounting' ? (
+        <section className="space-y-4">
+          <div className="bg-white border border-slate-200 rounded-xl p-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div><h2 className="text-sm font-semibold text-slate-900">Trial Balance</h2><p className="text-xs text-slate-500 mt-1">Posted journal entries only. Each currency is balanced separately.</p></div>
+              <button type="button" onClick={loadAccounting} className="text-xs text-blue-700">Refresh</button>
+            </div>
+            {accountingLoading ? <div className="py-8 text-center text-xs text-slate-500">Loading accounting records…</div> : (
+              <>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-4">
+                  {trialBalance.currencies.map(row=><div key={row.currency} className="rounded-lg border border-slate-100 p-3"><div className="flex items-center justify-between"><span className="text-xs font-semibold">{row.currency} trial balance</span><span className={row.isBalanced?'text-emerald-700':'text-rose-700'}>{row.isBalanced?'Balanced':'Out of balance'}</span></div><div className="grid grid-cols-2 gap-3 mt-2 text-xs"><div><div className="text-[10px] text-slate-500">Debit balances</div><div className="font-semibold tabular-nums">{formatCurrency(row.totalDebitCents,row.currency)}</div></div><div><div className="text-[10px] text-slate-500">Credit balances</div><div className="font-semibold tabular-nums">{formatCurrency(row.totalCreditCents,row.currency)}</div></div></div></div>)}
+                </div>
+                <div className="overflow-x-auto mt-4"><table className="w-full text-left"><thead><tr className="bg-slate-50 text-[11px] text-slate-600"><th className="p-3">Code</th><th className="p-3">Account</th><th className="p-3">Type</th><th className="p-3">Currency</th><th className="p-3 text-right">Debit balance</th><th className="p-3 text-right">Credit balance</th></tr></thead><tbody className="divide-y divide-slate-100 text-xs">{trialBalance.rows.map(row=><tr key={row.accountId+row.currency}><td className="p-3 font-mono">{row.accountCode}</td><td className="p-3 font-medium text-slate-900">{row.accountName}</td><td className="p-3">{row.accountType}</td><td className="p-3">{row.currency}</td><td className="p-3 text-right tabular-nums">{row.debitBalanceCents?formatCurrency(row.debitBalanceCents,row.currency):'—'}</td><td className="p-3 text-right tabular-nums">{row.creditBalanceCents?formatCurrency(row.creditBalanceCents,row.currency):'—'}</td></tr>)}</tbody></table></div>
+                {trialBalance.rows.length===0&&<p className="text-xs text-slate-500 text-center py-6">No journal entries yet. Your chart of accounts is ready; post your first balanced entry to start the ledger.</p>}
+              </>
+            )}
+          </div>
+          {journalFormOpen && canManage && (
+            <form onSubmit={saveJournalEntry} className="bg-white border border-slate-200 rounded-xl p-4 space-y-3">
+              <div><h3 className="text-sm font-semibold text-slate-900">New Manual Journal Entry</h3><p className="text-xs text-slate-500 mt-1">Enter equal debit and credit totals. All lines in one entry use the same currency.</p></div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <label className="text-[11px] text-slate-600">Date<input required type="date" value={journalDate} onChange={e=>setJournalDate(e.target.value)} className="block mt-1 w-full h-9 px-2 border rounded text-xs text-slate-900"/></label>
+                <label className="text-[11px] text-slate-600">Currency<select value={journalCurrency} onChange={e=>setJournalCurrency(e.target.value as 'KES'|'USD')} className="block mt-1 w-full h-9 px-2 border rounded text-xs text-slate-900"><option value="KES">KES</option><option value="USD">USD</option></select></label>
+                <label className="text-[11px] text-slate-600">Reference (optional)<input value={journalReference} onChange={e=>setJournalReference(e.target.value)} maxLength={120} className="block mt-1 w-full h-9 px-2 border rounded text-xs text-slate-900"/></label>
+              </div>
+              <label className="block text-[11px] text-slate-600">Description<input required minLength={3} maxLength={240} value={journalDescription} onChange={e=>setJournalDescription(e.target.value)} placeholder="e.g. Record owner capital introduced" className="block mt-1 w-full h-9 px-3 border rounded text-xs text-slate-900"/></label>
+              <div className="overflow-x-auto"><table className="w-full text-left"><thead><tr className="text-[10px] text-slate-500"><th className="py-2 pr-2">Account</th><th className="py-2 px-2">Line note</th><th className="py-2 px-2">Debit ({journalCurrency})</th><th className="py-2 pl-2">Credit ({journalCurrency})</th></tr></thead><tbody className="divide-y">{journalLines.map((line,index)=><tr key={index}><td className="py-2 pr-2 min-w-[190px]"><select required value={line.accountId} onChange={e=>setJournalLines(current=>current.map((row,i)=>i===index?{...row,accountId:e.target.value}:row))} className="h-9 w-full px-2 border rounded text-[11px]"><option value="">Select account…</option>{chartAccounts.filter(a=>a.isActive).map(a=><option key={a.id} value={a.id}>{a.code} · {a.name}</option>)}</select></td><td className="py-2 px-2 min-w-[130px]"><input value={line.description} onChange={e=>setJournalLines(current=>current.map((row,i)=>i===index?{...row,description:e.target.value}:row))} className="h-9 w-full px-2 border rounded text-[11px]" placeholder="Optional"/></td><td className="py-2 px-2 min-w-[110px]"><input type="number" min="0" step="0.01" value={line.debit} onChange={e=>setJournalLines(current=>current.map((row,i)=>i===index?{...row,debit:e.target.value,credit:e.target.value?'':row.credit}:row))} className="h-9 w-full px-2 border rounded text-[11px]"/></td><td className="py-2 pl-2 min-w-[110px]"><input type="number" min="0" step="0.01" value={line.credit} onChange={e=>setJournalLines(current=>current.map((row,i)=>i===index?{...row,credit:e.target.value,debit:e.target.value?'':row.debit}:row))} className="h-9 w-full px-2 border rounded text-[11px]"/></td></tr>)}</tbody></table></div>
+              <div className="flex flex-wrap justify-between gap-2"><button type="button" disabled={journalLines.length>=10} onClick={()=>setJournalLines(current=>[...current,{accountId:'',description:'',debit:'',credit:''}])} className="h-8 px-3 border rounded text-xs disabled:opacity-40">Add line</button><div className="flex gap-2"><button type="button" onClick={()=>setJournalFormOpen(false)} className="h-8 px-3 border rounded text-xs">Cancel</button><button type="submit" disabled={journalSaving} className="h-8 px-4 rounded bg-blue-600 text-white text-xs font-semibold disabled:opacity-50">{journalSaving?'Posting…':'Post Journal'}</button></div></div>
+            </form>
+          )}
+          <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+            <div className="px-4 py-3 border-b"><h3 className="text-sm font-semibold text-slate-900">Recent Journal Entries</h3><p className="text-xs text-slate-500 mt-1">Posted entries are permanent. Corrections should be made with a new reversing entry.</p></div>
+            {journalEntries.length===0?<p className="p-8 text-center text-xs text-slate-500">No posted journal entries yet.</p>:<div className="divide-y divide-slate-100">{journalEntries.map(entry=><details key={entry.id} className="p-3"><summary className="cursor-pointer flex flex-wrap items-center justify-between gap-2 text-xs"><span><strong className="text-slate-900">{entry.entryNumber}</strong> · {formatDate(entry.entryDate)} · {entry.description}</span><span className="font-semibold">{entry.currency} · {formatCurrency(entry.lines.reduce((sum,line)=>sum+line.debitCents,0),entry.currency)}</span></summary><div className="mt-3 overflow-x-auto"><table className="w-full text-left text-[11px]"><thead><tr className="text-slate-500"><th className="py-1">Account</th><th className="py-1 text-right">Debit</th><th className="py-1 text-right">Credit</th></tr></thead><tbody>{entry.lines.map(line=><tr key={line.id} className="border-t"><td className="py-2">{line.account.code} · {line.account.name}</td><td className="py-2 text-right">{line.debitCents?formatCurrency(line.debitCents,entry.currency):'—'}</td><td className="py-2 text-right">{line.creditCents?formatCurrency(line.creditCents,entry.currency):'—'}</td></tr>)}</tbody></table></div></details>)}</div>}
+          </div>
+          <div className="bg-white border border-slate-200 rounded-xl p-4"><h3 className="text-sm font-semibold text-slate-900">Chart of Accounts</h3><p className="text-xs text-slate-500 mt-1">Standard accounts are created automatically for this workspace. Custom accounts and automated invoice/expense posting are future steps.</p><div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 mt-3">{chartAccounts.map(account=><div key={account.id} className="rounded border border-slate-100 p-2"><div className="text-xs font-semibold">{account.code} · {account.name}</div><div className="text-[10px] text-slate-500">{account.accountType} · Normal {account.normalBalance.toLowerCase()}</div></div>)}</div></div>
+        </section>
       ) : tab === 'invoices' ? (
         <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
           <div className="px-5 py-3.5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
