@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { db } from '../db/index.ts';
 import { chartOfAccounts, expenses, journalEntries, journalEntryLines } from '../db/schema.ts';
 import { calculateTrialBalance, validateJournalLines } from '../lib/general-ledger.ts';
-import { buildBalanceSheet, buildIncomeStatement, type FinancialStatementLine } from '../lib/financial-statements.ts';
+import { buildBalanceSheet, buildCashFlowStatement, buildIncomeStatement, type CashFlowJournalLine, type FinancialStatementLine } from '../lib/financial-statements.ts';
 import { getExpensePostingAccounts } from '../lib/expense-posting.ts';
 import {
   type AuthRequest,
@@ -303,6 +303,7 @@ router.get('/financial-statements', async (req: AuthRequest, res) => {
   }
   try {
     const records = await db.select({
+      entryId: journalEntries.id,
       accountId: chartOfAccounts.id,
       accountCode: chartOfAccounts.code,
       accountName: chartOfAccounts.name,
@@ -325,6 +326,7 @@ router.get('/financial-statements', async (req: AuthRequest, res) => {
       period: { from: fromValue, to: asOfValue },
       incomeStatement: buildIncomeStatement(periodLines),
       balanceSheet: buildBalanceSheet(statementLines),
+      cashFlowStatement: buildCashFlowStatement(records as CashFlowJournalLine[], fromDate, asOf),
       basis: 'posted-journals-only',
     });
   } catch (error) {
