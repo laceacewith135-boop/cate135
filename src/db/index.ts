@@ -227,6 +227,49 @@ export async function initDbSchema(): Promise<void> {
       CREATE UNIQUE INDEX IF NOT EXISTS idx_journal_entries_source_once ON journal_entries (organization_id, source_type, source_id);
       ALTER TABLE journal_entries ADD COLUMN IF NOT EXISTS reversal_of_id INTEGER;
       CREATE UNIQUE INDEX IF NOT EXISTS idx_journal_entries_reversal_once ON journal_entries (organization_id, reversal_of_id) WHERE reversal_of_id IS NOT NULL;
+      CREATE TABLE IF NOT EXISTS accounting_periods (
+        id SERIAL PRIMARY KEY,
+        organization_id INTEGER NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+        period_start TIMESTAMP NOT NULL,
+        period_end TIMESTAMP NOT NULL,
+        status TEXT NOT NULL DEFAULT 'OPEN' CHECK (status IN ('OPEN', 'CLOSED')),
+        closed_at TIMESTAMP,
+        closed_by_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+        reopened_at TIMESTAMP,
+        reopened_by_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+        created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMP NOT NULL DEFAULT NOW(),
+        CHECK (period_end > period_start),
+        UNIQUE (organization_id, period_start)
+      );
+      CREATE TABLE IF NOT EXISTS accounting_period_events (
+        id SERIAL PRIMARY KEY,
+        organization_id INTEGER NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+        accounting_period_id INTEGER NOT NULL REFERENCES accounting_periods(id) ON DELETE CASCADE,
+        action TEXT NOT NULL CHECK (action IN ('CLOSED', 'REOPENED')),
+        reason TEXT NOT NULL,
+        performed_by_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+        created_at TIMESTAMP NOT NULL DEFAULT NOW()
+      );
+      CREATE INDEX IF NOT EXISTS idx_accounting_period_events_org_created ON accounting_period_events (organization_id, created_at DESC);
+      CREATE OR REPLACE FUNCTION prevent_journal_entry_in_closed_period() RETURNS TRIGGER AS $
+      BEGIN
+        IF EXISTS (
+          SELECT 1 FROM accounting_periods p
+          WHERE p.organization_id = NEW.organization_id
+            AND p.status = 'CLOSED'
+            AND NEW.entry_date >= p.period_start
+            AND NEW.entry_date < p.period_end
+        ) THEN
+          RAISE EXCEPTION 'ACCOUNTING_PERIOD_CLOSED';
+        END IF;
+        RETURN NEW;
+      END;
+      $ LANGUAGE plpgsql;
+      DROP TRIGGER IF EXISTS trg_prevent_journal_entry_in_closed_period ON journal_entries;
+      CREATE TRIGGER trg_prevent_journal_entry_in_closed_period
+        BEFORE INSERT OR UPDATE OF entry_date, organization_id ON journal_entries
+        FOR EACH ROW EXECUTE FUNCTION prevent_journal_entry_in_closed_period();
     `);
 
     // Align persisted defaults with the supported local-first Ollama model.
