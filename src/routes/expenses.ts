@@ -2,7 +2,7 @@ import { and, desc, eq } from 'drizzle-orm';
 import { Router } from 'express';
 import { z } from 'zod';
 import { db } from '../db/index.ts';
-import { expenses } from '../db/schema.ts';
+import { expenses, journalEntries } from '../db/schema.ts';
 import {
   type AuthRequest,
   requireAuth,
@@ -32,7 +32,10 @@ router.get('/', async (req: AuthRequest, res) => {
     const rows = await db.select().from(expenses)
       .where(eq(expenses.organizationId, req.activeOrg!.id))
       .orderBy(desc(expenses.expenseDate));
-    res.json({ expenses: rows });
+    const posted = await db.select({ sourceId: journalEntries.sourceId, entryNumber: journalEntries.entryNumber })
+      .from(journalEntries).where(and(eq(journalEntries.organizationId, req.activeOrg!.id), eq(journalEntries.sourceType, 'EXPENSE')));
+    const postedByExpense = new Map(posted.filter((row) => row.sourceId !== null).map((row) => [row.sourceId!, row.entryNumber]));
+    res.json({ expenses: rows.map((expense) => ({ ...expense, postedJournalEntryNumber: postedByExpense.get(expense.id) ?? null })) });
   } catch (error) {
     console.error('Load expenses failed:', error);
     res.status(500).json({ error: 'Could not load expenses.' });
@@ -67,6 +70,13 @@ router.patch('/:id', requireModuleAccess('payments', 'write'), requireRole(WRITE
     return;
   }
   try {
+    const [posted] = await db.select({ id: journalEntries.id }).from(journalEntries).where(and(
+      eq(journalEntries.organizationId, req.activeOrg!.id), eq(journalEntries.sourceType, 'EXPENSE'), eq(journalEntries.sourceId, id),
+    )).limit(1);
+    if (posted) {
+      res.status(409).json({ error: 'This expense has been posted to the general ledger. Create a correcting journal entry instead of editing the source record.' });
+      return;
+    }
     const [updated] = await db.update(expenses).set({
       ...parsed.data,
       ...(parsed.data.expenseDate ? { expenseDate: new Date(parsed.data.expenseDate) } : {}),
@@ -90,6 +100,13 @@ router.delete('/:id', requireModuleAccess('payments', 'write'), requireRole(WRIT
     return;
   }
   try {
+    const [posted] = await db.select({ id: journalEntries.id }).from(journalEntries).where(and(
+      eq(journalEntries.organizationId, req.activeOrg!.id), eq(journalEntries.sourceType, 'EXPENSE'), eq(journalEntries.sourceId, id),
+    )).limit(1);
+    if (posted) {
+      res.status(409).json({ error: 'This expense has been posted to the general ledger and cannot be deleted. Use a correcting journal entry.' });
+      return;
+    }
     const [deleted] = await db.delete(expenses)
       .where(and(eq(expenses.id, id), eq(expenses.organizationId, req.activeOrg!.id))).returning({ id: expenses.id });
     if (!deleted) {
