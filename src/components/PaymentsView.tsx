@@ -62,7 +62,8 @@ interface JournalLineDraft { accountId: string; description: string; debit: stri
 interface JournalEntryRow { id: number; entryNumber: string; entryDate: string; description: string; reference: string; currency: 'USD' | 'KES'; sourceType: string | null; sourceId: number | null; reversalOfId: number | null; lines: Array<{ id: number; accountId: number; debitCents: number; creditCents: number; account: ChartAccountRow }> }
 
 interface BankAccountRow { id: number; name: string; bankName: string; currency: 'USD' | 'KES'; accountLast4: string; isActive: boolean; }
-interface BankStatementRow { id: number; bankAccountId: number; transactionDate: string; description: string; reference: string; direction: 'CREDIT' | 'DEBIT'; amountCents: number; currency: 'USD' | 'KES'; matchType: 'UNMATCHED' | 'PAYMENT' | 'INVOICE' | 'EXPENSE' | 'SUPPLIER_PAYMENT' | 'IGNORED'; matchedRecordId: number | null; }
+interface BankStatementRow { id: number; bankAccountId: number; transactionDate: string; description: string; reference: string; direction: 'CREDIT' | 'DEBIT'; amountCents: number; currency: 'USD' | 'KES'; matchType: 'UNMATCHED' | 'PAYMENT' | 'INVOICE' | 'EXPENSE' | 'SUPPLIER_PAYMENT' | 'CUSTOMER_REFUND' | 'IGNORED'; matchedRecordId: number | null; }
+interface CustomerRefundReconRow { id:number; refundNumber:string; reason:string; amountCents:number; currency:'KES'|'USD'; method:string; refundDate:string; postedJournalEntryNumber:string|null; }
 interface SupplierPaymentReconRow { id:number; billId:number; reference:string; amountCents:number; currency:'KES'|'USD'; paymentMethod:string; paidAt:string; billNumber:string; supplierName:string; postedJournalEntryNumber:string|null; }
 
 interface PackageRow {
@@ -153,6 +154,7 @@ export function PaymentsView({ activeOrg, activeRole, onNotify }: PaymentsViewPr
   const [data, setData] = useState<PaymentsPayload | null>(null);
   const [expenses, setExpenses] = useState<ExpenseRow[]>([]);
   const [supplierReconPayments, setSupplierReconPayments] = useState<SupplierPaymentReconRow[]>([]);
+  const [customerRefundReconRows, setCustomerRefundReconRows] = useState<CustomerRefundReconRow[]>([]);
   const [receivables, setReceivables] = useState<ReceivablesPayload | null>(null);
   const [receivablesLoading, setReceivablesLoading] = useState(false);
   const [customerStatement, setCustomerStatement] = useState<CustomerStatementPayload|null>(null);
@@ -703,17 +705,19 @@ export function PaymentsView({ activeOrg, activeRole, onNotify }: PaymentsViewPr
   const loadReconciliation = useCallback(async () => {
     setReconLoading(true);
     try {
-      const [accountResult, rowResult, expenseResult, entryResult, supplierPaymentResult] = await Promise.all([
+      const [accountResult, rowResult, expenseResult, entryResult, supplierPaymentResult, customerRefundResult] = await Promise.all([
         apiRequest<{ accounts: BankAccountRow[] }>('/api/bank-reconciliation/accounts'),
         apiRequest<{ transactions: BankStatementRow[] }>('/api/bank-reconciliation/transactions'),
         apiRequest<{ expenses: ExpenseRow[] }>('/api/expenses'),
         apiRequest<{ entries: JournalEntryRow[] }>('/api/accounting/journal-entries'),
         apiRequest<{ payments: SupplierPaymentReconRow[] }>('/api/payables/reconciliation-payments'),
+        apiRequest<{ refunds: CustomerRefundReconRow[] }>('/api/accounting/customer-refunds'),
       ]);
       setBankAccounts(accountResult.accounts);
       setExpenses(expenseResult.expenses);
       setJournalEntries(entryResult.entries);
       setSupplierReconPayments(supplierPaymentResult.payments);
+      setCustomerRefundReconRows(customerRefundResult.refunds);
       setBankRows(rowResult.transactions);
       setSelectedBankAccount((current) => current || String(accountResult.accounts[0]?.id ?? ''));
     } catch (err) {
@@ -771,8 +775,8 @@ export function PaymentsView({ activeOrg, activeRole, onNotify }: PaymentsViewPr
     const selected = matchSelections[row.id] ?? '';
     const [type, idText] = selected.split(':');
     const recordId = Number(idText);
-    if (!(['PAYMENT', 'EXPENSE', 'SUPPLIER_PAYMENT'] as string[]).includes(type) || !Number.isSafeInteger(recordId) || recordId <= 0) {
-      onNotify('Choose a matching payment, expense, or supplier payment first.', 'error');
+    if (!(['PAYMENT', 'EXPENSE', 'SUPPLIER_PAYMENT', 'CUSTOMER_REFUND'] as string[]).includes(type) || !Number.isSafeInteger(recordId) || recordId <= 0) {
+      onNotify('Choose a matching payment, expense, supplier payment, or customer refund first.', 'error');
       return;
     }
     setReconSaving(true);
@@ -1503,7 +1507,7 @@ export function PaymentsView({ activeOrg, activeRole, onNotify }: PaymentsViewPr
             )}
           </div>
           <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-            <div className="px-4 py-3 border-b flex items-center justify-between"><div><h3 className="text-sm font-semibold text-slate-900">Statement Lines</h3><p className="text-xs text-slate-500">Exact amount and currency matching only. No automatic ledger changes.</p></div><span className="text-[11px] text-slate-500">{bankRows.filter(r=>r.matchType==='UNMATCHED').length} unmatched · {bankRows.filter(r=>r.matchType==='PAYMENT'||r.matchType==='INVOICE'||r.matchType==='EXPENSE'||r.matchType==='SUPPLIER_PAYMENT').length} matched</span></div>
+            <div className="px-4 py-3 border-b flex items-center justify-between"><div><h3 className="text-sm font-semibold text-slate-900">Statement Lines</h3><p className="text-xs text-slate-500">Exact amount and currency matching only. No automatic ledger changes.</p></div><span className="text-[11px] text-slate-500">{bankRows.filter(r=>r.matchType==='UNMATCHED').length} unmatched · {bankRows.filter(r=>r.matchType==='PAYMENT'||r.matchType==='INVOICE'||r.matchType==='EXPENSE'||r.matchType==='SUPPLIER_PAYMENT'||r.matchType==='CUSTOMER_REFUND').length} matched</span></div>
             {reconLoading ? <div className="p-8 text-center text-xs text-slate-500">Loading statement lines…</div> : bankRows.filter(r=>!selectedBankAccount||r.bankAccountId===Number(selectedBankAccount)).length===0 ? <div className="p-10 text-center text-xs text-slate-500">No statement lines yet. Import a CSV statement to begin.</div> : (
               <div className="overflow-x-auto"><table className="w-full text-left"><thead><tr className="bg-slate-50 text-[11px] text-slate-600"><th className="p-3">Date</th><th className="p-3">Details</th><th className="p-3">Type</th><th className="p-3">Amount</th><th className="p-3">Match</th><th className="p-3">Action</th></tr></thead><tbody className="divide-y text-xs">
                 {bankRows.filter(r=>!selectedBankAccount||r.bankAccountId===Number(selectedBankAccount)).map(row=>{
@@ -1512,6 +1516,7 @@ export function PaymentsView({ activeOrg, activeRole, onNotify }: PaymentsViewPr
                     : [
                         ...expenses.filter(e=>e.postedJournalEntryNumber&&e.amountCents===row.amountCents&&e.currency===row.currency&&['BANK_TRANSFER','CARD','MOBILE_MONEY'].includes(e.paymentMethod)&&journalEntries.some(entry=>entry.sourceType==='EXPENSE'&&entry.sourceId===e.id)).map(e=>({key:'EXPENSE:'+e.id,label:'Posted expense '+e.description+' · '+formatCurrency(e.amountCents,e.currency)})),
                         ...supplierReconPayments.filter(p=>p.postedJournalEntryNumber&&p.amountCents===row.amountCents&&p.currency===row.currency&&['BANK_TRANSFER','CARD','MOBILE_MONEY'].includes(p.paymentMethod)).map(p=>({key:'SUPPLIER_PAYMENT:'+p.id,label:'Supplier payment '+p.supplierName+' · Bill '+p.billNumber+' · '+p.reference+' · '+formatCurrency(p.amountCents,p.currency)})),
+                        ...customerRefundReconRows.filter(r=>r.postedJournalEntryNumber&&r.amountCents===row.amountCents&&r.currency===row.currency).map(r=>({key:'CUSTOMER_REFUND:'+r.id,label:'Customer refund '+r.refundNumber+' · '+r.reason+' · '+formatCurrency(r.amountCents,r.currency)})),
                       ];
                   return <tr key={row.id}><td className="p-3 whitespace-nowrap">{formatDate(row.transactionDate)}</td><td className="p-3 min-w-[180px]"><div className="font-medium">{row.description}</div><div className="text-[10px] text-slate-500">{row.reference||'No reference'}</div></td><td className="p-3">{row.direction}</td><td className="p-3 font-semibold whitespace-nowrap">{formatCurrency(row.amountCents,row.currency)}</td><td className="p-3 min-w-[220px]">
                     {row.matchType==='UNMATCHED' ? <select value={matchSelections[row.id]??''} onChange={e=>setMatchSelections({...matchSelections,[row.id]:e.target.value})} className="h-8 w-full border rounded px-2 text-[11px]"><option value="">Select exact match…</option>{candidates.map(item=><option key={item.key} value={item.key}>{item.label}</option>)}</select> : <span className={row.matchType==='IGNORED'?'text-slate-500':'text-emerald-700 font-semibold'}>{row.matchType}{row.matchedRecordId? ' #'+row.matchedRecordId:''}</span>}
