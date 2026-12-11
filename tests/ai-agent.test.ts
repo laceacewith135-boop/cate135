@@ -14,10 +14,8 @@ import {
   sanitizeUntrustedText,
   wrapUntrustedBlock,
 } from '../src/lib/ai-tools.ts';
-import { Type } from '@google/genai';
 import {
-  DEFAULT_GEMINI_MODEL,
-  ollamaToolToGeminiFunctionDeclaration,
+  DEFAULT_OLLAMA_MODEL,
   sanitizeOllamaModelName,
 } from '../src/lib/ollama.ts';
 import {
@@ -351,21 +349,20 @@ TASKS:
   );
 });
 
-test('Gemini AI Employee defaults to gemini-4-hydrogen and converts tools into Gemini FunctionDeclarations', () => {
-  assert.equal(DEFAULT_GEMINI_MODEL, 'gemini-4-hydrogen');
-  assert.equal(sanitizeOllamaModelName('zero-token-cloud'), 'gemini-4-hydrogen');
-  assert.equal(sanitizeOllamaModelName('gemini-2.5-flash'), 'gemini-4-hydrogen');
-  assert.equal(sanitizeOllamaModelName('gemini-4-neon'), 'gemini-4-neon');
+test('Local AI Employee defaults to Ollama and exposes standard local tool schemas', () => {
+  assert.equal(DEFAULT_OLLAMA_MODEL, 'qwen3:1.7b');
+  assert.equal(sanitizeOllamaModelName('zero-token-cloud'), DEFAULT_OLLAMA_MODEL);
+  assert.equal(sanitizeOllamaModelName('qwen3:4b'), 'qwen3:4b');
 
   const sampleTool = AI_TOOLS_MAP.get('create_website')?.ollamaSchema;
   assert.ok(sampleTool);
-  const fnDecl = ollamaToolToGeminiFunctionDeclaration(sampleTool);
-  assert.equal(fnDecl.name, 'create_website');
-  assert.equal(fnDecl.parameters?.type, Type.OBJECT);
-  assert.ok(fnDecl.parameters?.properties?.['businessName']);
-  assert.equal(fnDecl.parameters?.properties?.['businessName']?.type, Type.STRING);
-  assert.ok(fnDecl.parameters?.properties?.['requestedPages']);
-  assert.equal(fnDecl.parameters?.properties?.['requestedPages']?.type, Type.ARRAY);
+  assert.equal(sampleTool.type, 'function');
+  assert.equal(sampleTool.function.name, 'create_website');
+  assert.equal(sampleTool.function.parameters.type, 'object');
+  assert.ok(sampleTool.function.parameters.properties['businessName']);
+  assert.equal(sampleTool.function.parameters.properties['businessName'].type, 'string');
+  assert.ok(sampleTool.function.parameters.properties['requestedPages']);
+  assert.equal(sampleTool.function.parameters.properties['requestedPages'].type, 'array');
 });
 
 
