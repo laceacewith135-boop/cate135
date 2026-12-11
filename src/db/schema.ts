@@ -386,12 +386,14 @@ export const journalEntries = pgTable(
     currency: text('currency').notNull(),
     sourceType: text('source_type'),
     sourceId: integer('source_id'),
+    reversalOfId: integer('reversal_of_id'),
     createdByUserId: integer('created_by_user_id').references(() => users.id, { onDelete: 'set null' }),
     createdAt: timestamp('created_at').defaultNow().notNull(),
   },
   (table) => [
     uniqueIndex('journal_entries_org_number_idx').on(table.organizationId, table.entryNumber),
     uniqueIndex('journal_entries_source_once_idx').on(table.organizationId, table.sourceType, table.sourceId),
+    uniqueIndex('journal_entries_reversal_once_idx').on(table.organizationId, table.reversalOfId),
   ],
 );
 
