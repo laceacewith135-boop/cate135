@@ -3,7 +3,6 @@ import { drizzle } from 'drizzle-orm/pglite';
 import * as schema from './schema.ts';
 import path from 'node:path';
 import fs from 'node:fs';
-import { hashPassword } from '../lib/security.ts';
 
 declare global {
   var _activePgClient: any | undefined;
@@ -139,34 +138,9 @@ export async function initDbSchema(): Promise<void> {
       CREATE INDEX IF NOT EXISTS idx_form_submissions_form_created ON form_submissions (form_id, created_at DESC);
     `).catch(() => {});
 
-    // Seed default admin user and agency organization if users table is empty
-    const adminCheck = await client.query(
-      "SELECT id FROM users WHERE email = 'admin@localgrowth.os'",
-    );
-    if (!adminCheck.rows || adminCheck.rows.length === 0) {
-      const pwdHash = hashPassword('Admin123!');
-      await client.query(
-        `INSERT INTO users (email, full_name, password_hash, job_title, avatar_initials)
-         VALUES ($1, $2, $3, $4, $5)`,
-        ['admin@localgrowth.os', 'LocalGrowth Admin', pwdHash, 'Agency Owner', 'LA'],
-      );
-      await client.query(
-        `INSERT INTO organizations (name, slug, account_type, status, industry_focus, website)
-         VALUES ($1, $2, $3, $4, $5, $6)`,
-        [
-          'Summit Ridge Roofing Agency',
-          'summit-ridge-roofing',
-          'AGENCY',
-          'ACTIVE',
-          'Roofing',
-          'https://summitridgeroofing.example.com',
-        ],
-      );
-      await client.query(
-        `INSERT INTO organization_memberships (organization_id, user_id, role)
-         VALUES (1, 1, 'OWNER')`,
-      );
-    }
+    // New installations create their first owner through the registration flow.
+    // Never create a predictable administrator account or password during startup.
+
   } catch (err) {
     console.error('Failed to initialize database schema:', err);
     throw err;
