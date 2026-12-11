@@ -276,6 +276,8 @@ router.get(
           ['Recorded expenses', item.expenseCents / 100, item.currency],
           ['Net after recorded expenses', item.netCents / 100, item.currency],
           ['Recurring paid invoices (not normalized MRR)', item.mrrCents / 100, item.currency],
+          ['Paid invoices missing payment date (excluded from period)', item.undatedPaidInvoiceCount, 'COUNT'],
+          ['Value of paid invoices missing payment date', item.undatedPaidInvoiceCents / 100, item.currency],
         ]),
         ['Legacy paid invoices without currency', s.unclassifiedPaidInvoiceCount, 'COUNT'],
         ['Legacy paid invoice value (currency unknown)', s.unclassifiedPaidInvoiceCents / 100, 'UNCLASSIFIED'],
@@ -331,6 +333,8 @@ router.get(
       { metric: 'Win Rate (%)', value: String(s.winRatePercent) },
       ...s.financeByCurrency.flatMap((item) => [
         { metric: `Paid Revenue in Period (${item.currency})`, value: (item.revenueCents / 100).toFixed(2) },
+        { metric: `Paid invoices missing payment date (${item.currency}, excluded from period)`, value: String(item.undatedPaidInvoiceCount) },
+        { metric: `Value of paid invoices missing payment date (${item.currency})`, value: (item.undatedPaidInvoiceCents / 100).toFixed(2) },
         { metric: `Recorded Expenses in Period (${item.currency})`, value: (item.expenseCents / 100).toFixed(2) },
         { metric: `Net After Recorded Expenses (${item.currency})`, value: (item.netCents / 100).toFixed(2) },
       ]),
