@@ -138,9 +138,9 @@ export interface OllamaStatusResult {
   error: string;
 }
 
-export async function checkOllamaStatus(customBaseUrl?: string): Promise<OllamaStatusResult> {
+export async function checkOllamaStatus(customBaseUrl?: string, customModel?: string): Promise<OllamaStatusResult> {
   const baseUrl = (customBaseUrl || getConfiguredOllamaBaseUrl()).replace(/\/+$/, '');
-  const defaultModel = getConfiguredOllamaModel();
+  const defaultModel = customModel ? sanitizeOllamaModelName(customModel) : getConfiguredOllamaModel();
   try {
     const response = await fetch(`${baseUrl}/api/tags`, { signal: AbortSignal.timeout(3000) });
     if (!response.ok) {
