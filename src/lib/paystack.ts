@@ -123,3 +123,27 @@ export async function verifyPaystackTransaction(
     metadata: tx.metadata || {},
   };
 }
+
+
+export interface PaystackTransactionDetails {
+  reference: string;
+  amountCents: number;
+  currency: string;
+}
+
+/**
+ * Require an exact match between the locally initialized payment and Paystack's
+ * verified/webhook transaction. Partial payments are not supported by invoices.
+ */
+export function matchesPaystackTransaction(
+  expected: PaystackTransactionDetails,
+  actual: PaystackTransactionDetails,
+): boolean {
+  return (
+    expected.reference.length > 0 &&
+    actual.reference === expected.reference &&
+    Number.isSafeInteger(actual.amountCents) &&
+    actual.amountCents === expected.amountCents &&
+    actual.currency.trim().toUpperCase() === expected.currency.trim().toUpperCase()
+  );
+}
