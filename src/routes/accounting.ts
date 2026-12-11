@@ -2,7 +2,7 @@ import { and, asc, desc, eq, gte, inArray, lt, lte } from 'drizzle-orm';
 import { Router } from 'express';
 import { z } from 'zod';
 import { db } from '../db/index.ts';
-import { accountingPeriodEvents, accountingPeriods, chartOfAccounts, expenses, invoices, journalEntries, journalEntryLines, paymentTransactions } from '../db/schema.ts';
+import { accountingPeriodEvents, accountingPeriods, chartOfAccounts, expenses, invoices, journalEntries, journalEntryLines, paymentTransactions, users } from '../db/schema.ts';
 import { calculateTrialBalance, reverseJournalLines, validateJournalLines } from '../lib/general-ledger.ts';
 import { buildBalanceSheet, buildCashFlowStatement, buildIncomeStatement, type CashFlowJournalLine, type FinancialStatementLine } from '../lib/financial-statements.ts';
 import { getExpensePostingAccounts } from '../lib/expense-posting.ts';
@@ -96,7 +96,9 @@ router.get('/periods', async (req: AuthRequest, res) => {
     const periods = await db.select().from(accountingPeriods)
       .where(eq(accountingPeriods.organizationId, req.activeOrg!.id))
       .orderBy(desc(accountingPeriods.periodStart));
-    const events = periods.length ? await db.select().from(accountingPeriodEvents)
+    const events = periods.length ? await db.select({ event: accountingPeriodEvents, performerName: users.fullName })
+      .from(accountingPeriodEvents)
+      .leftJoin(users, eq(accountingPeriodEvents.performedByUserId, users.id))
       .where(eq(accountingPeriodEvents.organizationId, req.activeOrg!.id))
       .orderBy(desc(accountingPeriodEvents.createdAt)) : [];
     res.json({ periods, events });
