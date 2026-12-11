@@ -283,6 +283,70 @@ router.get(
   },
 );
 
+function xmlCell(value: string | number): string {
+  if (typeof value === 'number' && Number.isFinite(value)) return `<Cell><Data ss:Type="Number">${value}</Data></Cell>`;
+  const safe = String(value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;');
+  return `<Cell><Data ss:Type="String">${safe}</Data></Cell>`;
+}
+
+function excelWorksheet(name: string, rows: Array<Array<string | number>>): string {
+  const safeName = name.replace(/[^A-Za-z0-9 _-]/g, '').slice(0, 31);
+  return `<Worksheet ss:Name="${safeName}"><Table>${rows.map((row) => `<Row>${row.map(xmlCell).join('')}</Row>`).join('')}</Table></Worksheet>`;
+}
+
+router.get(
+  '/export.xls',
+  requireAuth,
+  requireOrganization,
+  requireModuleAccess('reports', 'read'),
+  async (req: AuthRequest, res) => {
+    const range = typeof req.query['range'] === 'string' ? req.query['range'] : '30d';
+    try {
+      const report = await buildOrganizationReport(req.activeOrg!.id, range);
+      const s = report.summary;
+      const summaryRows: Array<Array<string | number>> = [
+        ['Agency Finance & Operations Report', req.activeOrg!.name],
+        ['Reporting period', report.range.label],
+        ['Start date', report.range.start],
+        ['End date', report.range.end],
+        ['Metric', 'Value', 'Currency'],
+        ...s.financeByCurrency.flatMap((item) => [
+          ['Paid revenue', item.revenueCents / 100, item.currency],
+          ['Recorded expenses', item.expenseCents / 100, item.currency],
+          ['Net after recorded expenses', item.netCents / 100, item.currency],
+          ['Recurring paid invoices (not normalized MRR)', item.mrrCents / 100, item.currency],
+        ]),
+        ['Legacy paid invoices without currency', s.unclassifiedPaidInvoiceCount, 'COUNT'],
+        ['Legacy paid invoice value (currency unknown)', s.unclassifiedPaidInvoiceCents / 100, 'UNCLASSIFIED'],
+        ['Open pipeline value (currency not defined by CRM)', s.openPipelineCents / 100, 'UNSPECIFIED'],
+      ];
+      const cashRows: Array<Array<string | number>> = [['Month', 'Currency', 'Recorded inflows', 'Recorded outflows', 'Net recorded movement']];
+      for (const month of s.cashFlowByCurrencyMonth) {
+        for (const currency of ['KES', 'USD'] as const) {
+          const values = month[currency];
+          cashRows.push([month.month, currency, values.inflowCents / 100, values.outflowCents / 100, values.netCents / 100]);
+        }
+      }
+      const reconciliationRows: Array<Array<string | number>> = [['Currency', 'Imported lines', 'Matched', 'Unmatched', 'Ignored', 'Statement credits', 'Statement debits', 'Unmatched credits', 'Unmatched debits']];
+      for (const row of s.reconciliationByCurrency) {
+        reconciliationRows.push([row.currency, row.importedCount, row.matchedCount, row.unmatchedCount, row.ignoredCount, row.creditCents / 100, row.debitCents / 100, row.unmatchedCreditCents / 100, row.unmatchedDebitCents / 100]);
+      }
+      const workbook = `<?xml version="1.0" encoding="UTF-8"?><?mso-application progid="Excel.Sheet"?>
+<Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet" xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet" xmlns:html="http://www.w3.org/TR/REC-html40">
+${excelWorksheet('Summary', summaryRows)}
+${excelWorksheet('Cash Movement', cashRows)}
+${excelWorksheet('Reconciliation', reconciliationRows)}
+</Workbook>`;
+      res.setHeader('Content-Type', 'application/vnd.ms-excel; charset=utf-8');
+      res.setHeader('Content-Disposition', 'attachment; filename="localgrowth-finance-report.xls"');
+      res.send(workbook);
+    } catch (err) {
+      console.error('Report Excel export failed:', err);
+      res.status(500).json({ error: 'Could not export Excel report.' });
+    }
+  },
+);
+
 router.get(
   '/export.csv',
   requireAuth,
