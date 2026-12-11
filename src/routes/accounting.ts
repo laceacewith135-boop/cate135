@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { db } from '../db/index.ts';
 import { chartOfAccounts, expenses, journalEntries, journalEntryLines } from '../db/schema.ts';
 import { calculateTrialBalance, validateJournalLines } from '../lib/general-ledger.ts';
+import { buildBalanceSheet, buildIncomeStatement, type FinancialStatementLine } from '../lib/financial-statements.ts';
 import { getExpensePostingAccounts } from '../lib/expense-posting.ts';
 import {
   type AuthRequest,
@@ -284,6 +285,47 @@ router.get('/trial-balance', async (req: AuthRequest, res) => {
   } catch (error) {
     console.error('Build trial balance failed:', error);
     res.status(500).json({ error: 'Could not build trial balance.' });
+  }
+});
+
+router.get('/financial-statements', async (req: AuthRequest, res) => {
+  const fromValue = typeof req.query.from === 'string' ? req.query.from : '';
+  const asOfValue = typeof req.query.asOf === 'string' ? req.query.asOf : '';
+  const fromDate = parseAsOf(fromValue);
+  const asOf = parseAsOf(asOfValue);
+  if (!fromDate || !asOf || fromDate > asOf) {
+    res.status(400).json({ error: 'Provide valid dates: from=YYYY-MM-DD and asOf=YYYY-MM-DD, with from on or before asOf.' });
+    return;
+  }
+  try {
+    const records = await db.select({
+      accountId: chartOfAccounts.id,
+      accountCode: chartOfAccounts.code,
+      accountName: chartOfAccounts.name,
+      accountType: chartOfAccounts.accountType,
+      normalBalance: chartOfAccounts.normalBalance,
+      currency: journalEntries.currency,
+      debitCents: journalEntryLines.debitCents,
+      creditCents: journalEntryLines.creditCents,
+      entryDate: journalEntries.entryDate,
+    }).from(journalEntryLines)
+      .innerJoin(journalEntries, eq(journalEntryLines.journalEntryId, journalEntries.id))
+      .innerJoin(chartOfAccounts, eq(journalEntryLines.accountId, chartOfAccounts.id))
+      .where(and(
+        eq(journalEntryLines.organizationId, req.activeOrg!.id),
+        lte(journalEntries.entryDate, asOf),
+      ));
+    const statementLines = records as FinancialStatementLine[];
+    const periodLines = records.filter((line) => line.entryDate >= fromDate) as FinancialStatementLine[];
+    res.json({
+      period: { from: fromValue, to: asOfValue },
+      incomeStatement: buildIncomeStatement(periodLines),
+      balanceSheet: buildBalanceSheet(statementLines),
+      basis: 'posted-journals-only',
+    });
+  } catch (error) {
+    console.error('Build financial statements failed:', error);
+    res.status(500).json({ error: 'Could not build financial statements.' });
   }
 });
 
