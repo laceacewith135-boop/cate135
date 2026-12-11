@@ -61,7 +61,7 @@ function parseStatementDate(raw: string): Date | null {
 
 function parseMagnitude(raw: string): number | null {
   const normalized = raw.replace(/[\s,]/g, '');
-  if (!/^\d+(?:\\.\d{1,2})?$/.test(normalized)) return null;
+  if (!/^\d+(?:\.\d{1,2})?$/.test(normalized)) return null;
   const amountCents = Math.round(Number(normalized) * 100);
   if (!Number.isSafeInteger(amountCents) || amountCents < 0 || amountCents > 2_000_000_000) return null;
   return amountCents;
@@ -87,7 +87,7 @@ export function parseBankStatementCsv(csv: string, accountCurrency: BankCurrency
 
   let headers: string[];
   try {
-    headers = parseCsvLine(lines[0]).map((header) => header.toLowerCase().replace(/[\s-]+/g, '_'));
+    headers = parseCsvLine(lines[0]).map((header) => header.toLowerCase().replace(/[\s-]+/g, '_').replace(/[^a-z0-9_]/g, ''));
   } catch {
     return { rows, errors: [{ line: 1, message: 'Invalid CSV header row.' }] };
   }
@@ -117,7 +117,7 @@ export function parseBankStatementCsv(csv: string, accountCurrency: BankCurrency
     let signed = amountIndex >= 0 && (values[amountIndex] ?? '').trim()
       ? parseSignedAmount(values[amountIndex] ?? '')
       : null;
-    if (!signed && amountIndex < 0 || (!signed && amountIndex >= 0 && !(values[amountIndex] ?? '').trim())) {
+    if (!signed && (amountIndex < 0 || !(values[amountIndex] ?? '').trim())) {
       const creditRaw = creditIndex >= 0 ? (values[creditIndex] ?? '').trim() : '';
       const debitRaw = debitIndex >= 0 ? (values[debitIndex] ?? '').trim() : '';
       const credit = creditRaw ? parseMagnitude(creditRaw) : 0;
