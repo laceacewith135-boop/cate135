@@ -32,6 +32,7 @@ interface InvoiceRow {
   dueAt: string | null;
   paidAt: string | null;
   createdAt: string;
+  postedJournalEntryNumber?: string | null;
 }
 
 interface ExpenseRow {
@@ -75,6 +76,7 @@ interface TransactionRow {
   status: string;
   customerEmail: string;
   createdAt: string;
+  postedJournalEntryNumber?: string | null;
 }
 
 interface PaystackInfo {
@@ -358,6 +360,26 @@ export function PaymentsView({ activeOrg, activeRole, onNotify }: PaymentsViewPr
       onNotify(result.alreadyPosted ? 'This expense was already posted to the ledger.' : 'Expense posted to the general ledger as ' + result.entry.entryNumber + '.', 'success');
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Could not post expense to the ledger.', 'error');
+    }
+  }
+
+  async function postInvoiceToLedger(id: number) {
+    try {
+      const result = await apiRequest<{ entry: { entryNumber: string }; alreadyPosted: boolean }>('/api/accounting/journal-entries/post-invoice/' + id, { method: 'POST' });
+      await Promise.all([loadPayments(), loadAccounting()]);
+      onNotify(result.alreadyPosted ? 'This invoice was already posted to the ledger.' : 'Invoice posted as ' + result.entry.entryNumber + '.', 'success');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Could not post invoice to the ledger.', 'error');
+    }
+  }
+
+  async function postPaymentToLedger(id: number) {
+    try {
+      const result = await apiRequest<{ entry: { entryNumber: string }; alreadyPosted: boolean }>('/api/accounting/journal-entries/post-payment/' + id, { method: 'POST' });
+      await Promise.all([loadPayments(), loadAccounting()]);
+      onNotify(result.alreadyPosted ? 'This payment was already posted to the ledger.' : 'Verified payment posted as ' + result.entry.entryNumber + '.', 'success');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Could not post payment to the ledger.', 'error');
     }
   }
 
@@ -974,6 +996,7 @@ export function PaymentsView({ activeOrg, activeRole, onNotify }: PaymentsViewPr
                               Pay via Paystack
                             </button>
                           )}
+                          {canManage && (inv.status !== 'DRAFT' && inv.status !== 'VOID') && (inv.postedJournalEntryNumber ? <span className="text-[10px] text-emerald-700 font-semibold px-1">Posted · {inv.postedJournalEntryNumber}</span> : <button type="button" onClick={() => postInvoiceToLedger(inv.id)} className="px-2 py-1 rounded border border-indigo-200 text-indigo-700 hover:bg-indigo-50 text-[11px] font-medium">Post to ledger</button>)}
                           <button
                             type="button"
                             onClick={() => setPrintInvoice(inv)}
@@ -1102,6 +1125,7 @@ export function PaymentsView({ activeOrg, activeRole, onNotify }: PaymentsViewPr
                     <th className="py-2.5 px-4">Channel</th>
                     <th className="py-2.5 px-4">Status</th>
                     <th className="py-2.5 px-4">Date</th>
+                    <th className="py-2.5 px-4 text-right">Ledger</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-xs">
@@ -1127,6 +1151,7 @@ export function PaymentsView({ activeOrg, activeRole, onNotify }: PaymentsViewPr
                         </span>
                       </td>
                       <td className="py-3 px-4 text-slate-600">{formatDate(tx.createdAt)}</td>
+                      <td className="py-3 px-4 text-right">{tx.postedJournalEntryNumber ? <span className="text-emerald-700 font-semibold">Posted · {tx.postedJournalEntryNumber}</span> : canManage && tx.status === 'SUCCESS' && tx.provider === 'PAYSTACK' && tx.invoiceId ? <button type="button" onClick={() => postPaymentToLedger(tx.id)} className="text-indigo-700 font-semibold">Post to ledger</button> : <span className="text-slate-400">—</span>}</td>
                     </tr>
                   ))}
                 </tbody>
