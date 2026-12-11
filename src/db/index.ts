@@ -113,6 +113,20 @@ export async function initDbSchema(): Promise<void> {
         ADD COLUMN IF NOT EXISTS chatbot_config jsonb NOT NULL DEFAULT '{}'::jsonb;
     `);
 
+    // Existing invoices stay NULL until an operator explicitly classifies their currency.
+    // Never assume USD or KES for historical records.
+    await client.query(`
+      ALTER TABLE invoices ADD COLUMN IF NOT EXISTS currency TEXT;
+      ALTER TABLE invoices ADD CONSTRAINT invoices_currency_supported
+        CHECK (currency IS NULL OR currency IN ('USD', 'KES'));
+    `.replace(
+      "ALTER TABLE invoices ADD CONSTRAINT invoices_currency_supported",
+      "DO $ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'invoices_currency_supported') THEN ALTER TABLE invoices ADD CONSTRAINT invoices_currency_supported",
+    ).replace(
+      "CHECK (currency IS NULL OR currency IN ('USD', 'KES'));",
+      "CHECK (currency IS NULL OR currency IN ('USD', 'KES')); END IF; END $;",
+    ));
+
     // Organization-scoped expense ledger. Existing installations are upgraded safely.
     await client.query(`
       CREATE TABLE IF NOT EXISTS expenses (
