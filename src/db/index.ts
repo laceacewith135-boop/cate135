@@ -119,6 +119,24 @@ export async function initDbSchema(): Promise<void> {
       ALTER TABLE invoices ADD COLUMN IF NOT EXISTS currency TEXT;
     `);
 
+    // Customer credit notes are separate immutable source records; original invoices remain intact.
+    await client.query(`
+      CREATE TABLE IF NOT EXISTS credit_notes (
+        id SERIAL PRIMARY KEY,
+        organization_id INTEGER NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+        invoice_id INTEGER NOT NULL REFERENCES invoices(id) ON DELETE RESTRICT,
+        credit_note_number TEXT NOT NULL,
+        reason TEXT NOT NULL,
+        amount_cents INTEGER NOT NULL CHECK (amount_cents > 0),
+        currency TEXT NOT NULL CHECK (currency IN ('USD', 'KES')),
+        credit_date TIMESTAMP NOT NULL,
+        created_by_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+        created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+        UNIQUE (organization_id, credit_note_number)
+      );
+      CREATE INDEX IF NOT EXISTS idx_credit_notes_org_invoice ON credit_notes (organization_id, invoice_id, credit_date);
+    `);
+
     // Organization-scoped expense ledger. Existing installations are upgraded safely.
     await client.query(`
       CREATE TABLE IF NOT EXISTS expenses (
