@@ -80,3 +80,12 @@ export function calculateTrialBalance(lines: TrialBalanceLine[]) {
   });
   return { rows, currencies };
 }
+
+export function reverseJournalLines<T extends { accountId: number; debitCents: number; creditCents: number; description?: string }>(lines: T[]): T[] {
+  return lines.map((line) => ({
+    ...line,
+    debitCents: line.creditCents,
+    creditCents: line.debitCents,
+    description: line.description ? 'Reversal: ' + line.description : 'Reversal',
+  }));
+}
