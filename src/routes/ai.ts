@@ -114,7 +114,7 @@ router.get(
   try {
     const savedCfg = await getOrgOllamaConfig(orgId);
     const [status, orgBusinesses, recentRuns] = await Promise.all([
-      checkOllamaStatus(savedCfg.endpoint || getConfiguredOllamaBaseUrl()),
+      checkOllamaStatus(savedCfg.endpoint || getConfiguredOllamaBaseUrl(), savedCfg.model),
       db
         .select({
           id: businesses.id,
@@ -187,7 +187,7 @@ router.post(
     }
 
     const orgId = req.activeOrg!.id;
-    const status = await checkOllamaStatus(validation.baseUrl);
+    const status = await checkOllamaStatus(validation.baseUrl, safeModel);
     const nextStatus = status.reachable && status.modelReady ? 'CONNECTED' : 'ERROR';
 
     try {
