@@ -2,6 +2,7 @@ import { and, desc, eq, sql } from 'drizzle-orm';
 import { Router } from 'express';
 import { z } from 'zod';
 import { db } from '../db/index.ts';
+import { calculateDaysOverdue, validateVendorBillPayment } from '../lib/payables.ts';
 import { suppliers, vendorBills, vendorBillPayments } from '../db/schema.ts';
 import {
   type AuthRequest,
@@ -121,10 +122,7 @@ router.get('/bills', async (req: AuthRequest, res) => {
     const rows = bills.map(({ bill, supplierName }) => {
       const paidCents = paidByBill.get(bill.id) ?? 0;
       const outstandingCents = Math.max(0, bill.amountCents - paidCents);
-      const due = new Date(bill.dueAt);
-      due.setUTCHours(0, 0, 0, 0);
-      const daysOverdue = outstandingCents > 0 && bill.status !== 'VOID' && due < today
-        ? Math.floor((today.getTime() - due.getTime()) / 86_400_000) : 0;
+      const daysOverdue = calculateDaysOverdue(new Date(bill.dueAt), today, outstandingCents, bill.status);
       return { ...bill, supplierName, paidCents, outstandingCents, daysOverdue };
     });
     const summary = {
@@ -208,13 +206,18 @@ router.post('/bills/:id/payments', requireModuleAccess('payments', 'write'), req
         eq(vendorBillPayments.organizationId, req.activeOrg!.id), eq(vendorBillPayments.billId, billId),
       ));
       const paidSoFar = prior.reduce((sum, row) => sum + row.amountCents, 0);
+      const validation = validateVendorBillPayment({
+        amountCents: parsed.data.amountCents, currency: parsed.data.currency,
+        billAmountCents: bill.amountCents, alreadyPaidCents: paidSoFar,
+        billCurrency: bill.currency, billStatus: bill.status,
+      });
+      if (!validation.valid) throw new Error(validation.error);
       const outstanding = bill.amountCents - paidSoFar;
-      if (parsed.data.amountCents > outstanding || outstanding <= 0) throw new Error('BILL_OVERPAYMENT');
       const [payment] = await tx.insert(vendorBillPayments).values({
         ...parsed.data, billId, organizationId: req.activeOrg!.id, paidAt,
         createdByUserId: req.authUser!.id,
       }).returning();
-      const newStatus = parsed.data.amountCents === outstanding ? 'PAID' : 'PARTIALLY_PAID';
+      const newStatus = validation.status;
       await tx.update(vendorBills).set({ status: newStatus, updatedAt: new Date() }).where(and(
         eq(vendorBills.id, billId), eq(vendorBills.organizationId, req.activeOrg!.id),
       ));
