@@ -297,6 +297,21 @@ export const invoices = pgTable('invoices', {
   createdAt: timestamp('created_at').defaultNow().notNull(),
 });
 
+export const creditNotes = pgTable('credit_notes', {
+  id: serial('id').primaryKey(),
+  organizationId: integer('organization_id').references(() => organizations.id, { onDelete: 'cascade' }).notNull(),
+  invoiceId: integer('invoice_id').references(() => invoices.id, { onDelete: 'restrict' }).notNull(),
+  creditNoteNumber: text('credit_note_number').notNull(),
+  reason: text('reason').notNull(),
+  amountCents: integer('amount_cents').notNull(),
+  currency: text('currency').notNull(),
+  creditDate: timestamp('credit_date').notNull(),
+  createdByUserId: integer('created_by_user_id').references(() => users.id, { onDelete: 'set null' }),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+}, (table) => [
+  uniqueIndex('credit_notes_org_number_idx').on(table.organizationId, table.creditNoteNumber),
+]);
+
 export const expenses = pgTable(
   'expenses',
   {
