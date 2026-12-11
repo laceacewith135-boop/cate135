@@ -98,12 +98,15 @@ export async function validateOllamaBaseUrl(
     return { ok: false, error: 'Blocked internal or metadata endpoint.' };
   }
 
-  if (!allowServerEnvHttp && parsed.protocol !== 'https:') {
-    return {
-      ok: false,
-      error: 'Remote AI endpoints configured in settings must use https://.',
-    };
-  }
+  // This product is explicitly local-first: do not permit a remote AI host,
+  // even over HTTPS or when the URL comes from server environment settings.
+  // This prevents accidental paid/cloud inference and keeps agency data local.
+  return {
+    ok: false,
+    error: allowServerEnvHttp
+      ? 'Remote AI endpoints are disabled in this local-first build. Use Ollama on this computer.'
+      : 'Only the local Ollama service at localhost:11434 is permitted.',
+  };
 
   if (isIP(host)) {
     if (isPrivateOrReservedIp(host)) {
