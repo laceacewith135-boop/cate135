@@ -91,6 +91,10 @@ function financeBreakdown(
   }).join(' · ');
 }
 
+function formatUnspecifiedAmount(cents: number): string {
+  return (cents / 100).toLocaleString('en-US', { maximumFractionDigits: 2 });
+}
+
 function formatUsd(cents: number): string {
   return (cents / 100).toLocaleString('en-US', {
     style: 'currency',
@@ -262,8 +266,8 @@ export function ReportsView({ activeOrg, onNotify }: ReportsViewProps) {
               detail={`Expenses: ${financeBreakdown(report.summary.financeByCurrency, 'expenseCents')} · Net: ${financeBreakdown(report.summary.financeByCurrency, 'netCents')} · ${report.summary.unclassifiedPaidInvoiceCount} paid invoices with unknown currency · ${report.summary.financeByCurrency.reduce((sum,row)=>sum+row.undatedPaidInvoiceCount,0)} paid invoices missing payment dates (excluded)`}
             />
             <KpiMetricCard
-              label="Open Pipeline"
-              value={formatUsd(report.summary.openPipelineCents)}
+              label="Open Pipeline (currency unspecified)"
+              value={formatUnspecifiedAmount(report.summary.openPipelineCents)}
               icon={<TrendingUp className="w-4 h-4 text-blue-600" />}
               detail={`Win Rate ${report.summary.winRatePercent}% (${report.summary.dealsWonInRange} won / ${report.summary.dealsLostInRange} lost)`}
             />
@@ -452,7 +456,7 @@ export function ReportsView({ activeOrg, onNotify }: ReportsViewProps) {
                   </h2>
                 </div>
                 <span className="text-[11px] text-slate-500">
-                  Contacts, Businesses &amp; Won Value
+                  Contacts, Businesses &amp; Won Value (currency unspecified)
                 </span>
               </div>
 
@@ -472,7 +476,7 @@ export function ReportsView({ activeOrg, onNotify }: ReportsViewProps) {
                           <span className="text-slate-600 font-mono tabular-nums">
                             {row.businesses} businesses · {row.contacts} contacts ·{' '}
                             <span className="font-semibold text-slate-900">
-                              {formatUsd(row.wonValueCents)} won
+                              {formatUnspecifiedAmount(row.wonValueCents)} won
                             </span>
                           </span>
                         </div>
