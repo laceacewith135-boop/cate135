@@ -4,7 +4,7 @@ Write-Host "=== Starting LocalGrowth OS ===" -ForegroundColor Cyan
 
 $envPath = Join-Path $PSScriptRoot ".env"
 if (-not (Test-Path $envPath)) {
-    Write-Error ".env file not found. Run .\setup.ps1 first."
+    throw ".env file not found. Run .\setup.ps1 first."
 }
 
 Get-Content $envPath | ForEach-Object {
@@ -17,36 +17,27 @@ Get-Content $envPath | ForEach-Object {
     }
 }
 
-if (-not $env:SQL_PASSWORD) {
-    Write-Error "SQL_PASSWORD is empty in .env. Set a local database password in .env (or re-run .\setup.ps1 after deleting .env)."
+if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
+    throw "Node.js is required. Run .\setup.ps1 after installing Node.js 20+."
+}
+if (-not (Test-Path (Join-Path $PSScriptRoot "node_modules"))) {
+    throw "Dependencies are missing. Run .\setup.ps1 first."
 }
 
-docker info | Out-Null
-if ($LASTEXITCODE -ne 0) {
-    Write-Error "Docker Desktop is not running. Start Docker Desktop and re-run .\start.ps1."
+$env:PORT = if ($env:PORT) { $env:PORT } else { "3000" }
+$env:OLLAMA_BASE_URL = if ($env:OLLAMA_BASE_URL) { $env:OLLAMA_BASE_URL } else { "http://127.0.0.1:11434" }
+$env:OLLAMA_MODEL = if ($env:OLLAMA_MODEL) { $env:OLLAMA_MODEL } else { "qwen3:1.7b" }
+
+if (Get-Command ollama -ErrorAction SilentlyContinue) {
+    Write-Host "Ollama CLI detected. Local AI will be available when its service and configured model are running." -ForegroundColor Green
+    Write-Host "Check models with: ollama list" -ForegroundColor DarkGray
+} else {
+    Write-Host "Ollama not detected. The agency app can still run; local AI will show as unavailable until Ollama is installed." -ForegroundColor Yellow
 }
 
-Write-Host "Starting PostgreSQL and Mailpit containers..." -ForegroundColor Cyan
-docker compose up -d
-
-Write-Host "Waiting for PostgreSQL readiness..." -ForegroundColor Cyan
-$retries = 20
-while ($retries -gt 0) {
-    $status = docker inspect --format="{{.State.Health.Status}}" localgrowth_postgres 2>$null
-    if ($status -eq "healthy") {
-        break
-    }
-    Start-Sleep -Seconds 2
-    $retries--
-}
-
-if ($retries -eq 0) {
-    Write-Error "PostgreSQL did not become healthy in time. Check 'docker compose logs postgres'."
-}
-
-Write-Host "Applying database schema..." -ForegroundColor Cyan
-npx drizzle-kit push --config=src/db/drizzle.config.ts
-
-Write-Host "LocalGrowth OS is starting at http://localhost:3000" -ForegroundColor Green
-Write-Host "Mailpit local email inbox available at http://localhost:8025" -ForegroundColor DarkGray
+Write-Host "Starting LocalGrowth OS at http://localhost:$env:PORT" -ForegroundColor Green
+Write-Host "Persistent local database: .\localgrowth_pgdata" -ForegroundColor DarkGray
 npm run dev
+if ($LASTEXITCODE -ne 0) {
+    throw "LocalGrowth OS exited with an error. Review the messages above."
+}
