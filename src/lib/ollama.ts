@@ -23,7 +23,7 @@ export function getConfiguredOllamaModel(): string {
 
 export function sanitizeOllamaModelName(rawModel?: string | null): string {
   const candidate = (rawModel || '').trim();
-  if (!candidate || candidate === 'zero-token-cloud' || candidate === 'qwen3:4b' || candidate === 'gemini-2.5-flash') {
+  if (!candidate || candidate === 'zero-token-cloud' || candidate === 'qwen3:4b') {
     return getConfiguredOllamaModel();
   }
   if (!MODEL_NAME_REGEX.test(candidate)) {
@@ -320,102 +320,6 @@ export function generateDeterministicDraft(systemPrompt: string, userPrompt: str
     '2. **Local Search & Reputation:** Keep GBP completeness above 85% and maintain steady review velocity.',
     '3. **Conversion Assets:** Launch or update your Website Studio pages with an embedded lead form and instant booking link.',
   ].join('\n');
-}
-
-function mapJsonSchemaToGeminiType(rawType?: unknown): Type {
-  switch (String(rawType || 'string').toLowerCase()) {
-    case 'number':
-      return Type.NUMBER;
-    case 'integer':
-      return Type.INTEGER;
-    case 'boolean':
-      return Type.BOOLEAN;
-    case 'array':
-      return Type.ARRAY;
-    case 'object':
-      return Type.OBJECT;
-    default:
-      return Type.STRING;
-  }
-}
-
-function convertPropertyToGeminiSchema(rawProp: Record<string, unknown>): Schema {
-  const schemaType = mapJsonSchemaToGeminiType(rawProp['type']);
-  const out: Schema = {
-    type: schemaType,
-    ...(typeof rawProp['description'] === 'string'
-      ? { description: rawProp['description'] }
-      : {}),
-    ...(Array.isArray(rawProp['enum'])
-      ? { enum: rawProp['enum'].map((v) => String(v)) }
-      : {}),
-  };
-
-  if (schemaType === Type.ARRAY && rawProp['items'] && typeof rawProp['items'] === 'object') {
-    out.items = convertPropertyToGeminiSchema(rawProp['items'] as Record<string, unknown>);
-  } else if (
-    schemaType === Type.OBJECT &&
-    rawProp['properties'] &&
-    typeof rawProp['properties'] === 'object'
-  ) {
-    const nestedProps: Record<string, Schema> = {};
-    for (const [k, v] of Object.entries(rawProp['properties'] as Record<string, unknown>)) {
-      if (v && typeof v === 'object') {
-        nestedProps[k] = convertPropertyToGeminiSchema(v as Record<string, unknown>);
-      }
-    }
-    out.properties = nestedProps;
-    if (Array.isArray(rawProp['required'])) {
-      out.required = rawProp['required'].map((r) => String(r));
-    }
-  }
-
-  return out;
-}
-
-export function ollamaToolToGeminiFunctionDeclaration(tool: OllamaToolSchema): FunctionDeclaration {
-  const properties: Record<string, Schema> = {};
-  const rawProps = tool.function.parameters.properties || {};
-
-  for (const [key, val] of Object.entries(rawProps)) {
-    if (val && typeof val === 'object') {
-      properties[key] = convertPropertyToGeminiSchema(val as Record<string, unknown>);
-    }
-  }
-
-  return {
-    name: tool.function.name,
-    description: tool.function.description,
-    parameters: {
-      type: Type.OBJECT,
-      properties,
-      ...(tool.function.parameters.required && tool.function.parameters.required.length > 0
-        ? { required: tool.function.parameters.required }
-        : {}),
-    },
-  };
-}
-
-export function createGeminiAiClient(): GoogleGenAI | null {
-  const apiKey = process.env['GEMINI_API_KEY']?.trim();
-  if (!apiKey) return null;
-  return new GoogleGenAI({
-    apiKey,
-    httpOptions: {
-      headers: {
-        'User-Agent': 'aistudio-build',
-      },
-    },
-  });
-}
-
-function isGeminiModelName(model: string): boolean {
-  const m = model.toLowerCase();
-  return (
-    m.startsWith('gemini-') ||
-    m === 'gemini-4-hydrogen' ||
-    m === 'gemini-4-neon'
-  );
 }
 
 export async function chatWithOllama(params: {
