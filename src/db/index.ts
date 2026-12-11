@@ -252,7 +252,7 @@ export async function initDbSchema(): Promise<void> {
         created_at TIMESTAMP NOT NULL DEFAULT NOW()
       );
       CREATE INDEX IF NOT EXISTS idx_accounting_period_events_org_created ON accounting_period_events (organization_id, created_at DESC);
-      CREATE OR REPLACE FUNCTION prevent_journal_entry_in_closed_period() RETURNS TRIGGER AS $
+      CREATE OR REPLACE FUNCTION prevent_journal_entry_in_closed_period() RETURNS TRIGGER AS $period_guard$
       BEGIN
         IF EXISTS (
           SELECT 1 FROM accounting_periods p
@@ -265,7 +265,7 @@ export async function initDbSchema(): Promise<void> {
         END IF;
         RETURN NEW;
       END;
-      $ LANGUAGE plpgsql;
+      $period_guard$ LANGUAGE plpgsql;
       DROP TRIGGER IF EXISTS trg_prevent_journal_entry_in_closed_period ON journal_entries;
       CREATE TRIGGER trg_prevent_journal_entry_in_closed_period
         BEFORE INSERT OR UPDATE OF entry_date, organization_id ON journal_entries
