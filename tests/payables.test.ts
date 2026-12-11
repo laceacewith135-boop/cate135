@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { calculateDaysOverdue, validateVendorBillPayment } from '../src/lib/payables.ts';
+import { calculateDaysOverdue, getVendorBillExpenseCode, getVendorBillPaymentAccountCode, validateVendorBillPayment } from '../src/lib/payables.ts';
 
 test('supplier bill payments allow partial settlement and exact final settlement', () => {
   assert.deepEqual(validateVendorBillPayment({amountCents:3000,currency:'KES',billAmountCents:10000,alreadyPaidCents:2000,billCurrency:'KES',billStatus:'UNPAID'}),{valid:true,remainingCents:5000,status:'PARTIALLY_PAID'});
@@ -21,4 +21,17 @@ test('bill ageing excludes paid and void bills and counts whole overdue days', (
   assert.equal(calculateDaysOverdue(due,new Date('2026-12-11T09:00:00.000Z'),500,'PARTIALLY_PAID'),10);
   assert.equal(calculateDaysOverdue(due,new Date('2026-12-11T09:00:00.000Z'),0,'PAID'),0);
   assert.equal(calculateDaysOverdue(due,new Date('2026-12-11T09:00:00.000Z'),500,'VOID'),0);
+});
+
+test('supplier bill expense categories map to the intended ledger accounts', () => {
+  assert.equal(getVendorBillExpenseCode('SOFTWARE'),'5100');
+  assert.equal(getVendorBillExpenseCode('CONTRACTORS'),'5300');
+  assert.equal(getVendorBillExpenseCode('OTHER'),'5900');
+  assert.equal(getVendorBillExpenseCode('UNKNOWN'),'5900');
+});
+
+test('supplier bill payment methods map to cash or bank ledger accounts', () => {
+  assert.equal(getVendorBillPaymentAccountCode('CASH'),'1000');
+  assert.equal(getVendorBillPaymentAccountCode('MOBILE_MONEY'),'1010');
+  assert.equal(getVendorBillPaymentAccountCode('BANK_TRANSFER'),'1010');
 });
