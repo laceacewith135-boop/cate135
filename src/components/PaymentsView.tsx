@@ -41,6 +41,8 @@ interface ExpenseRow {
   vendor: string; reference: string; notes: string; postedJournalEntryNumber?: string | null;
 }
 
+interface AccountingPeriodRow { id: number; periodStart: string; periodEnd: string; status: 'OPEN' | 'CLOSED'; closedAt: string | null; reopenedAt: string | null; }
+interface AccountingPeriodEventRow { id: number; accountingPeriodId: number; action: 'CLOSED' | 'REOPENED'; reason: string; createdAt: string; }
 interface ChartAccountRow { id: number; code: string; name: string; accountType: string; normalBalance: string; isActive: boolean; isSystem?: boolean; }
 interface TrialBalanceRow { accountId: number; accountCode: string; accountName: string; accountType: string; currency: 'USD' | 'KES'; debitCents: number; creditCents: number; debitBalanceCents: number; creditBalanceCents: number; }
 interface TrialBalanceCurrency { currency: 'USD' | 'KES'; totalDebitCents: number; totalCreditCents: number; isBalanced: boolean; }
@@ -150,6 +152,11 @@ export function PaymentsView({ activeOrg, activeRole, onNotify }: PaymentsViewPr
   const [journalEntries, setJournalEntries] = useState<JournalEntryRow[]>([]);
   const [trialBalance, setTrialBalance] = useState<{ rows: TrialBalanceRow[]; currencies: TrialBalanceCurrency[] }>({ rows: [], currencies: [] });
   const [accountingLoading, setAccountingLoading] = useState(false);
+  const [accountingPeriods, setAccountingPeriods] = useState<AccountingPeriodRow[]>([]);
+  const [accountingPeriodEvents, setAccountingPeriodEvents] = useState<AccountingPeriodEventRow[]>([]);
+  const [periodStart, setPeriodStart] = useState(new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), 1)).toISOString().slice(0, 10));
+  const [periodReason, setPeriodReason] = useState('');
+  const [periodSaving, setPeriodSaving] = useState(false);
   const [statementLoading, setStatementLoading] = useState(false);
   const [statementFrom, setStatementFrom] = useState(new Date(new Date().getFullYear(), 0, 1).toISOString().slice(0, 10));
   const [statementTo, setStatementTo] = useState(new Date().toISOString().slice(0, 10));
@@ -283,13 +290,16 @@ export function PaymentsView({ activeOrg, activeRole, onNotify }: PaymentsViewPr
     setAccountingLoading(true);
     try {
       const accountResult = await apiRequest<{ accounts: ChartAccountRow[] }>('/api/accounting/accounts');
-      const [entryResult, balanceResult] = await Promise.all([
+      const [entryResult, balanceResult, periodResult] = await Promise.all([
         apiRequest<{ entries: JournalEntryRow[] }>('/api/accounting/journal-entries'),
         apiRequest<{ rows: TrialBalanceRow[]; currencies: TrialBalanceCurrency[] }>('/api/accounting/trial-balance'),
+        apiRequest<{ periods: AccountingPeriodRow[]; events: AccountingPeriodEventRow[] }>('/api/accounting/periods'),
       ]);
       setChartAccounts(accountResult.accounts);
       setJournalEntries(entryResult.entries);
       setTrialBalance({ rows: balanceResult.rows, currencies: balanceResult.currencies });
+      setAccountingPeriods(periodResult.periods);
+      setAccountingPeriodEvents(periodResult.events);
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Could not load the general ledger.', 'error');
     } finally {
@@ -316,6 +326,34 @@ export function PaymentsView({ activeOrg, activeRole, onNotify }: PaymentsViewPr
   useEffect(() => {
     if (tab === 'statements') loadFinancialStatements();
   }, [tab, loadFinancialStatements]);
+
+
+  async function closeAccountingPeriod(event: FormEvent) {
+    event.preventDefault();
+    if (!periodReason.trim()) { onNotify('Enter a reason for closing this month.', 'error'); return; }
+    setPeriodSaving(true);
+    try {
+      await apiRequest('/api/accounting/periods/close', { method: 'POST', body: JSON.stringify({ periodStart, reason: periodReason }) });
+      setPeriodReason('');
+      await loadAccounting();
+      onNotify('Accounting month closed. New journal postings into this month are blocked.', 'success');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Could not close accounting month.', 'error');
+    } finally { setPeriodSaving(false); }
+  }
+
+  async function reopenAccountingPeriod(periodId: number) {
+    if (!periodReason.trim()) { onNotify('Enter a reason before reopening a month.', 'error'); return; }
+    setPeriodSaving(true);
+    try {
+      await apiRequest('/api/accounting/periods/' + periodId + '/reopen', { method: 'POST', body: JSON.stringify({ reason: periodReason }) });
+      setPeriodReason('');
+      await loadAccounting();
+      onNotify('Accounting month reopened. The action is recorded in the audit history.', 'success');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Could not reopen accounting month.', 'error');
+    } finally { setPeriodSaving(false); }
+  }
 
   async function saveCustomAccount(event: FormEvent) {
     event.preventDefault();
@@ -959,6 +997,21 @@ export function PaymentsView({ activeOrg, activeRole, onNotify }: PaymentsViewPr
         </section>
       ) : tab === 'accounting' ? (
         <section className="space-y-4">
+          <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-3">
+            <div><h2 className="text-sm font-semibold text-slate-900">Accounting Periods</h2><p className="text-xs text-slate-500 mt-1">Close completed months to prevent new journal entries being backdated into them. Only owners and administrators can close or reopen periods.</p></div>
+            {(['OWNER','AGENCY_OWNER','ADMIN','AGENCY_ADMIN'].includes(activeRole)) && <form onSubmit={closeAccountingPeriod} className="grid grid-cols-1 sm:grid-cols-[180px_1fr_auto] gap-2 items-end">
+              <label className="text-[11px] text-slate-600">Month to close<input required type="month" value={periodStart.slice(0,7)} onChange={e=>setPeriodStart(e.target.value+'-01')} className="block mt-1 w-full h-9 px-2 border rounded text-xs text-slate-900"/></label>
+              <label className="text-[11px] text-slate-600">Reason<input required minLength={5} maxLength={240} value={periodReason} onChange={e=>setPeriodReason(e.target.value)} placeholder="e.g. Month-end review completed" className="block mt-1 w-full h-9 px-2 border rounded text-xs text-slate-900"/></label>
+              <button disabled={periodSaving} className="h-9 px-3 rounded-lg bg-slate-900 text-white text-xs font-semibold disabled:opacity-50">{periodSaving?'Saving…':'Close month'}</button>
+            </form>}
+            <div className="space-y-2">
+              {accountingPeriods.length===0 ? <p className="text-xs text-slate-500">No months have been formally closed yet.</p> : accountingPeriods.map(period=><div key={period.id} className="flex flex-wrap items-center justify-between gap-2 border rounded-lg p-3">
+                <div><div className="text-xs font-semibold text-slate-900">{new Date(period.periodStart).toLocaleDateString('en-US',{month:'long',year:'numeric',timeZone:'UTC'})}</div><div className="text-[10px] text-slate-500">{period.status==='CLOSED'?'Closed':'Open'}{period.closedAt?' · closed '+formatDate(period.closedAt):''}</div></div>
+                {period.status==='CLOSED' && (['OWNER','AGENCY_OWNER','ADMIN','AGENCY_ADMIN'].includes(activeRole)) && <button type="button" disabled={periodSaving} onClick={()=>reopenAccountingPeriod(period.id)} className="text-xs font-medium text-amber-700 disabled:opacity-50">Reopen month</button>}
+              </div>)}
+            </div>
+            {accountingPeriodEvents.length>0 && <details className="border-t pt-3"><summary className="cursor-pointer text-xs font-semibold text-slate-700">Period audit history ({accountingPeriodEvents.length})</summary><div className="mt-2 space-y-2">{accountingPeriodEvents.slice(0,20).map(event=><div key={event.id} className="text-[11px] text-slate-600"><span className="font-semibold">{event.action}</span> · {formatDate(event.createdAt)} · {event.reason}</div>)}</div></details>}
+          </div>
           <div className="bg-white border border-slate-200 rounded-xl p-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div><h2 className="text-sm font-semibold text-slate-900">Trial Balance</h2><p className="text-xs text-slate-500 mt-1">Posted journal entries only. Each currency is balanced separately.</p></div>
