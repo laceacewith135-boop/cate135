@@ -36,7 +36,7 @@ interface InvoiceRow {
 }
 
 interface SupplierRow { id:number; name:string; contactName:string; email:string; phone:string; taxNumber:string; address:string; notes:string; isActive:boolean; }
-interface VendorBillRow { id:number; supplierId:number; supplierName:string; billNumber:string; description:string; amountCents:number; currency:'KES'|'USD'; billDate:string; dueAt:string; status:string; paidCents:number; outstandingCents:number; daysOverdue:number; }
+interface VendorBillRow { id:number; supplierId:number; supplierName:string; billNumber:string; description:string; expenseCategory:string; amountCents:number; currency:'KES'|'USD'; billDate:string; dueAt:string; status:string; paidCents:number; outstandingCents:number; daysOverdue:number; postedJournalEntryNumber?:string|null; }
 interface ExpenseRow {
   id: number; description: string; category: string; amountCents: number;
   currency: 'USD' | 'KES'; expenseDate: string; paymentMethod: string;
@@ -154,7 +154,7 @@ export function PaymentsView({ activeOrg, activeRole, onNotify }: PaymentsViewPr
   const [billFormOpen, setBillFormOpen] = useState(false);
   const [payableSaving, setPayableSaving] = useState(false);
   const [supplierForm, setSupplierForm] = useState({name:'',contactName:'',email:'',phone:'',taxNumber:'',address:'',notes:''});
-  const [billForm, setBillForm] = useState({supplierId:'',billNumber:'',description:'',amount:'',currency:'KES' as 'KES'|'USD',billDate:new Date().toISOString().slice(0,10),dueAt:new Date().toISOString().slice(0,10),notes:''});
+  const [billForm, setBillForm] = useState({supplierId:'',billNumber:'',description:'',expenseCategory:'OTHER',amount:'',currency:'KES' as 'KES'|'USD',billDate:new Date().toISOString().slice(0,10),dueAt:new Date().toISOString().slice(0,10),notes:''});
   const [chartAccounts, setChartAccounts] = useState<ChartAccountRow[]>([]);
   const [customAccountSaving, setCustomAccountSaving] = useState(false);
   const [customAccountForm, setCustomAccountForm] = useState({ code: '', name: '', accountType: 'EXPENSE' as 'ASSET' | 'LIABILITY' | 'EQUITY' | 'REVENUE' | 'EXPENSE' });
@@ -485,8 +485,18 @@ export function PaymentsView({ activeOrg, activeRole, onNotify }: PaymentsViewPr
     try {
       await apiRequest('/api/payables/bills',{method:'POST',body:JSON.stringify({...billForm,supplierId:Number(billForm.supplierId),amountCents:Math.round(amount*100)})});
       setBillForm({...billForm,billNumber:'',description:'',amount:'',notes:''});
-      setBillFormOpen(false); await loadPayables(); onNotify('Supplier bill recorded. It is not yet posted to the general ledger.','success');
+      setBillFormOpen(false); await loadPayables(); onNotify('Supplier bill recorded. Post it to Accounts Payable before recording a payment.','success');
     } catch(err) { onNotify(err instanceof Error ? err.message : 'Could not save supplier bill.', 'error'); }
+    finally { setPayableSaving(false); }
+  }
+
+  async function postVendorBill(bill: VendorBillRow) {
+    setPayableSaving(true);
+    try {
+      const result=await apiRequest<{entry:{entryNumber:string};alreadyPosted?:boolean}>('/api/payables/bills/'+bill.id+'/post',{method:'POST'});
+      await Promise.all([loadPayables(),loadAccounting()]);
+      onNotify(result.alreadyPosted?'This bill was already posted.':'Supplier bill posted to the General Ledger · '+result.entry.entryNumber,'success');
+    } catch(err) { onNotify(err instanceof Error ? err.message : 'Could not post supplier bill.','error'); }
     finally { setPayableSaving(false); }
   }
 
@@ -504,7 +514,7 @@ export function PaymentsView({ activeOrg, activeRole, onNotify }: PaymentsViewPr
     setPayableSaving(true);
     try {
       await apiRequest('/api/payables/bills/'+bill.id+'/payments',{method:'POST',body:JSON.stringify({reference,amountCents:Math.round(numeric*100),currency:bill.currency,paymentMethod:method,paidAt:new Date().toISOString().slice(0,10),notes:''})});
-      await loadPayables(); onNotify('Bill payment recorded. Ledger posting is a separate step not yet enabled for supplier bills.','success');
+      await loadPayables(); onNotify('Bill payment recorded and posted to the General Ledger.','success');
     } catch(err) { onNotify(err instanceof Error ? err.message : 'Could not record bill payment.','error'); }
     finally { setPayableSaving(false); }
   }
@@ -1317,6 +1327,7 @@ export function PaymentsView({ activeOrg, activeRole, onNotify }: PaymentsViewPr
               <select required value={billForm.supplierId} onChange={e=>setBillForm({...billForm,supplierId:e.target.value})} className="h-9 border rounded px-2 text-xs"><option value="">Select supplier</option>{suppliers.filter(v=>v.isActive).map(v=><option key={v.id} value={v.id}>{v.name}</option>)}</select>
               <input required placeholder="Supplier bill number" value={billForm.billNumber} onChange={e=>setBillForm({...billForm,billNumber:e.target.value})} className="h-9 border rounded px-2 text-xs"/>
               <input required placeholder="Description" value={billForm.description} onChange={e=>setBillForm({...billForm,description:e.target.value})} className="h-9 border rounded px-2 text-xs"/>
+              <select value={billForm.expenseCategory} onChange={e=>setBillForm({...billForm,expenseCategory:e.target.value})} className="h-9 border rounded px-2 text-xs"><option value="OTHER">Other expense</option><option value="ADVERTISING">Advertising</option><option value="SOFTWARE">Software</option><option value="PAYROLL">Payroll</option><option value="CONTRACTORS">Contractors</option><option value="TRAVEL">Travel</option><option value="OFFICE">Office</option><option value="EQUIPMENT">Equipment</option><option value="TAXES">Taxes</option><option value="FEES">Bank / payment fees</option></select>
               <input required type="number" min="0.01" step="0.01" placeholder="Amount" value={billForm.amount} onChange={e=>setBillForm({...billForm,amount:e.target.value})} className="h-9 border rounded px-2 text-xs"/>
               <select value={billForm.currency} onChange={e=>setBillForm({...billForm,currency:e.target.value as 'KES'|'USD'})} className="h-9 border rounded px-2 text-xs"><option>KES</option><option>USD</option></select>
               <label className="text-[10px] text-slate-500">Bill date<input required type="date" value={billForm.billDate} onChange={e=>setBillForm({...billForm,billDate:e.target.value})} className="block h-9 w-full border rounded px-2 text-xs"/></label>
@@ -1324,8 +1335,8 @@ export function PaymentsView({ activeOrg, activeRole, onNotify }: PaymentsViewPr
               <input placeholder="Notes (optional)" value={billForm.notes} onChange={e=>setBillForm({...billForm,notes:e.target.value})} className="h-9 border rounded px-2 text-xs"/>
               <div className="sm:col-span-2 lg:col-span-3 flex justify-end gap-2"><button type="button" onClick={()=>setBillFormOpen(false)} className="h-8 px-3 border rounded text-xs">Cancel</button><button disabled={payableSaving||!suppliers.some(v=>v.id===Number(billForm.supplierId)&&v.isActive)} className="h-8 px-3 bg-blue-600 text-white rounded text-xs">Save Bill</button></div>
             </form>}
-            {payablesLoading?<p className="text-xs text-slate-500 py-8 text-center">Loading supplier bills…</p>:vendorBills.length===0?<p className="text-xs text-slate-500 py-8 text-center">No supplier bills recorded yet.</p>:<div className="overflow-x-auto mt-3"><table className="w-full text-left"><thead><tr className="bg-slate-50 text-[11px] text-slate-500"><th className="p-2">Due</th><th className="p-2">Supplier / Bill</th><th className="p-2">Amount</th><th className="p-2">Paid</th><th className="p-2">Outstanding</th><th className="p-2">Age</th>{canManage&&<th className="p-2">Action</th>}</tr></thead><tbody className="divide-y text-xs">{vendorBills.map(b=><tr key={b.id}><td className="p-2 whitespace-nowrap">{formatDate(b.dueAt)}</td><td className="p-2"><div className="font-medium">{b.supplierName}</div><div className="text-[10px] text-slate-500">{b.billNumber} · {b.description}</div></td><td className="p-2 tabular-nums">{formatCurrency(b.amountCents,b.currency)}</td><td className="p-2 tabular-nums">{formatCurrency(b.paidCents,b.currency)}</td><td className="p-2 font-semibold tabular-nums">{formatCurrency(b.outstandingCents,b.currency)}</td><td className="p-2">{b.daysOverdue>0?<span className="text-rose-700">{b.daysOverdue} days overdue</span>:b.status==='PAID'?'Paid':b.status==='VOID'?'Void':'Not overdue'}</td>{canManage&&<td className="p-2">{b.outstandingCents>0&&b.status!=='VOID'?<button disabled={payableSaving} type="button" onClick={()=>recordVendorBillPayment(b)} className="text-blue-700 font-medium">Record payment</button>:<span className="text-emerald-700">Settled</span>}</td>}</tr>)}</tbody></table></div>}
-            <p className="text-[10px] text-amber-800 bg-amber-50 rounded p-3 mt-3">Important: supplier bills and payments are currently operational records only. They are not yet posted to the General Ledger, so financial statements will not include them until ledger posting is implemented and verified.</p>
+            {payablesLoading?<p className="text-xs text-slate-500 py-8 text-center">Loading supplier bills…</p>:vendorBills.length===0?<p className="text-xs text-slate-500 py-8 text-center">No supplier bills recorded yet.</p>:<div className="overflow-x-auto mt-3"><table className="w-full text-left"><thead><tr className="bg-slate-50 text-[11px] text-slate-500"><th className="p-2">Due</th><th className="p-2">Supplier / Bill</th><th className="p-2">Amount</th><th className="p-2">Paid</th><th className="p-2">Outstanding</th><th className="p-2">Age</th>{canManage&&<th className="p-2">Action</th>}</tr></thead><tbody className="divide-y text-xs">{vendorBills.map(b=><tr key={b.id}><td className="p-2 whitespace-nowrap">{formatDate(b.dueAt)}</td><td className="p-2"><div className="font-medium">{b.supplierName}</div><div className="text-[10px] text-slate-500">{b.billNumber} · {b.description}</div></td><td className="p-2 tabular-nums">{formatCurrency(b.amountCents,b.currency)}</td><td className="p-2 tabular-nums">{formatCurrency(b.paidCents,b.currency)}</td><td className="p-2 font-semibold tabular-nums">{formatCurrency(b.outstandingCents,b.currency)}</td><td className="p-2">{b.daysOverdue>0?<span className="text-rose-700">{b.daysOverdue} days overdue</span>:b.status==='PAID'?'Paid':b.status==='VOID'?'Void':'Not overdue'}</td>{canManage&&<td className="p-2 space-y-1">{b.status==='VOID'?<span className="text-slate-500">Void</span>:!b.postedJournalEntryNumber?<button disabled={payableSaving} type="button" onClick={()=>postVendorBill(b)} className="text-blue-700 font-medium">Post to ledger</button>:<><div className="text-emerald-700 text-[10px]">Posted · {b.postedJournalEntryNumber}</div>{b.outstandingCents>0?<button disabled={payableSaving} type="button" onClick={()=>recordVendorBillPayment(b)} className="text-blue-700 font-medium">Record payment</button>:<span className="text-emerald-700">Settled</span>}</>}</td>}</tr>)}</tbody></table></div>}
+            <p className="text-[10px] text-amber-800 bg-amber-50 rounded p-3 mt-3">Supplier bills post as debit to the selected expense account and credit to Accounts Payable. Each payment posts as debit to Accounts Payable and credit to Cash or Bank. Confirm the expense category and payment method before posting.</p>
           </div>
         </section>
       ) : tab === 'reconciliation' ? (
