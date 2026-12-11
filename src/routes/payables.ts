@@ -111,6 +111,23 @@ router.patch('/suppliers/:id', requireModuleAccess('payments', 'write'), require
   }
 });
 
+router.get('/reconciliation-payments', async (req: AuthRequest, res) => {
+  try {
+    const organizationId = req.activeOrg!.id;
+    const rows = await db.select({ payment: vendorBillPayments, billNumber: vendorBills.billNumber, supplierName: suppliers.name })
+      .from(vendorBillPayments).innerJoin(vendorBills, and(eq(vendorBillPayments.billId, vendorBills.id), eq(vendorBillPayments.organizationId, vendorBills.organizationId)))
+      .innerJoin(suppliers, and(eq(vendorBills.supplierId, suppliers.id), eq(vendorBills.organizationId, suppliers.organizationId)))
+      .where(eq(vendorBillPayments.organizationId, organizationId)).orderBy(desc(vendorBillPayments.paidAt));
+    const entries = await db.select().from(journalEntries).where(and(eq(journalEntries.organizationId, organizationId), eq(journalEntries.sourceType, 'VENDOR_BILL_PAYMENT')));
+    const entryByPayment = new Map<number, string>();
+    for (const entry of entries) if (entry.sourceId !== null) entryByPayment.set(entry.sourceId, entry.entryNumber);
+    res.json({ payments: rows.map(({ payment, billNumber, supplierName }) => ({ ...payment, billNumber, supplierName, postedJournalEntryNumber: entryByPayment.get(payment.id) ?? null })) });
+  } catch (error) {
+    console.error('Load supplier payment reconciliation candidates failed:', error);
+    res.status(500).json({ error: 'Could not load supplier payment reconciliation candidates.' });
+  }
+});
+
 router.get('/bills', async (req: AuthRequest, res) => {
   try {
     const organizationId = req.activeOrg!.id;
