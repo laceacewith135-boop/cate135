@@ -933,7 +933,7 @@ router.post('/manual-receipts', requireModuleAccess('payments', 'write'), requir
 router.get('/receivables-aging', async (req: AuthRequest, res) => {
   try {
     const organizationId=req.activeOrg!.id;
-    const [invoiceRows,successfulPayments,postedInvoices]=await Promise.all([
+    const [invoiceRows,successfulPayments,postedInvoices,postedPaymentEntries]=await Promise.all([
       db.select({
         invoice:invoices,
         businessName:businesses.name,
@@ -945,11 +945,16 @@ router.get('/receivables-aging', async (req: AuthRequest, res) => {
         .where(and(eq(invoices.organizationId,organizationId))),
       db.select().from(paymentTransactions).where(and(eq(paymentTransactions.organizationId,organizationId),eq(paymentTransactions.status,'SUCCESS'))),
       db.select().from(journalEntries).where(and(eq(journalEntries.organizationId,organizationId),eq(journalEntries.sourceType,'INVOICE'))),
+      db.select().from(journalEntries).where(and(eq(journalEntries.organizationId,organizationId),inArray(journalEntries.sourceType,['PAYSTACK_PAYMENT','MANUAL_RECEIPT']))),
     ]);
     const paidByInvoice=new Map<number,number>();
     const currencyMismatchInvoiceIds=new Set<number>();
+    const postedPaymentKeys=new Set(postedPaymentEntries.filter(entry=>entry.sourceId!==null).map(entry=>entry.sourceType+':'+entry.sourceId));
+    let unpostedSuccessfulPaymentCount=0;
     for(const payment of successfulPayments){
       if(payment.invoiceId===null)continue;
+      const paymentSource=payment.provider==='MANUAL'?'MANUAL_RECEIPT':'PAYSTACK_PAYMENT';
+      if(!postedPaymentKeys.has(paymentSource+':'+payment.id)){unpostedSuccessfulPaymentCount++;continue;}
       const invoice=invoiceRows.find(row=>row.invoice.id===payment.invoiceId)?.invoice;
       if(!invoice)continue;
       if(!invoice.currency||payment.currency!==invoice.currency){currencyMismatchInvoiceIds.add(invoice.id);continue;}
@@ -976,6 +981,7 @@ router.get('/receivables-aging', async (req: AuthRequest, res) => {
       unpostedCount:receivables.filter(row=>!row.postedJournalEntryNumber&&row.outstandingCents>0).length,
       unclassifiedCurrencyCount:receivables.filter(row=>row.outstandingCents>0&&!['KES','USD'].includes(row.currency??'')).length,
       paymentCurrencyMismatchCount:currencyMismatchInvoiceIds.size,
+      unpostedSuccessfulPaymentCount,
       basis:'posted-invoices-and-successful-matching-currency-payments',
     });
   }catch(error){
