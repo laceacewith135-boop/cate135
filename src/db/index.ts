@@ -65,12 +65,7 @@ export async function initDbSchema(): Promise<void> {
     );
     global._activePgClient = undefined;
     const dataDir = path.resolve(process.cwd(), 'localgrowth_pgdata');
-    const pidFile = path.join(dataDir, 'postmaster.pid');
-    try {
-      if (fs.existsSync(pidFile)) fs.unlinkSync(pidFile);
-    } catch {
-      // ignore
-    }
+    // Do not remove database lock files automatically; another process may own them.
     try {
       // Retry against the existing data directory only. Never delete or replace
       // a user's database automatically: a failed open may be recoverable.
