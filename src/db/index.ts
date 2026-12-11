@@ -324,6 +324,8 @@ export async function initDbSchema(): Promise<void> {
       CREATE INDEX IF NOT EXISTS idx_vendor_bill_payments_org_bill ON vendor_bill_payments (organization_id, bill_id, paid_at);
     `);
 
+    await client.query(`ALTER TABLE vendor_bills ADD COLUMN IF NOT EXISTS expense_category TEXT NOT NULL DEFAULT 'OTHER'`);
+
     // Align persisted defaults with the supported local-first Ollama model.
     // This also upgrades existing databases whose original defaults referenced Gemini.
     await client.query(`
