@@ -1069,10 +1069,16 @@ router.get('/customer-statement', async (req: AuthRequest, res) => {
     ]) : [[], [], []];
     const paymentIds = payments.map(row => row.id);
     const creditNoteIds = customerCreditNotes.map(row => row.id);
-    const [paymentEntries, creditNoteEntries] = await Promise.all([
-      paymentIds.length ? db.select().from(journalEntries).where(and(eq(journalEntries.organizationId, organizationId), inArray(journalEntries.sourceType, ['PAYSTACK_PAYMENT', 'MANUAL_RECEIPT']), inArray(journalEntries.sourceId, paymentIds))) : Promise.resolve([]),
-      creditNoteIds.length ? db.select().from(journalEntries).where(and(eq(journalEntries.organizationId, organizationId), eq(journalEntries.sourceType, 'CREDIT_NOTE'), inArray(journalEntries.sourceId, creditNoteIds))) : Promise.resolve([]),
-    ]);
+    const paymentEntries = paymentIds.length ? await db.select().from(journalEntries).where(and(
+      eq(journalEntries.organizationId, organizationId),
+      inArray(journalEntries.sourceType, ['PAYSTACK_PAYMENT', 'MANUAL_RECEIPT']),
+      inArray(journalEntries.sourceId, paymentIds),
+    )) : [];
+    const creditNoteEntries = creditNoteIds.length ? await db.select().from(journalEntries).where(and(
+      eq(journalEntries.organizationId, organizationId),
+      eq(journalEntries.sourceType, 'CREDIT_NOTE'),
+      inArray(journalEntries.sourceId, creditNoteIds),
+    )) : [];
     const invoiceEntryById = new Map<number, string>();
     for (const entry of invoiceEntries) if (entry.sourceId !== null) invoiceEntryById.set(entry.sourceId, entry.entryNumber);
     const postedPaymentKeys = new Set(paymentEntries.filter(entry => entry.sourceId !== null).map(entry => entry.sourceType + ':' + entry.sourceId));
