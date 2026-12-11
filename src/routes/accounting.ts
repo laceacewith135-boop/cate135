@@ -2,7 +2,7 @@ import { and, asc, desc, eq, inArray, lte } from 'drizzle-orm';
 import { Router } from 'express';
 import { z } from 'zod';
 import { db } from '../db/index.ts';
-import { chartOfAccounts, expenses, journalEntries, journalEntryLines } from '../db/schema.ts';
+import { chartOfAccounts, expenses, invoices, journalEntries, journalEntryLines, paymentTransactions } from '../db/schema.ts';
 import { calculateTrialBalance, validateJournalLines } from '../lib/general-ledger.ts';
 import { buildBalanceSheet, buildCashFlowStatement, buildIncomeStatement, type CashFlowJournalLine, type FinancialStatementLine } from '../lib/financial-statements.ts';
 import { getExpensePostingAccounts } from '../lib/expense-posting.ts';
@@ -285,6 +285,204 @@ router.get('/trial-balance', async (req: AuthRequest, res) => {
   } catch (error) {
     console.error('Build trial balance failed:', error);
     res.status(500).json({ error: 'Could not build trial balance.' });
+  }
+});
+
+router.post('/journal-entries/post-invoice/:invoiceId', requireModuleAccess('payments', 'write'), requireRole(WRITE_ROLES), async (req: AuthRequest, res) => {
+  const invoiceId = Number(req.params.invoiceId);
+  if (!Number.isSafeInteger(invoiceId) || invoiceId <= 0) {
+    res.status(400).json({ error: 'Invalid invoice ID.' });
+    return;
+  }
+  const organizationId = req.activeOrg!.id;
+  try {
+    const [invoice] = await db.select().from(invoices).where(and(
+      eq(invoices.id, invoiceId), eq(invoices.organizationId, organizationId),
+    )).limit(1);
+    if (!invoice) {
+      res.status(404).json({ error: 'Invoice not found in this workspace.' });
+      return;
+    }
+    if (['DRAFT', 'VOID'].includes(invoice.status)) {
+      res.status(409).json({ error: 'Only issued invoices can be posted to the ledger.' });
+      return;
+    }
+    if (!['USD', 'KES'].includes(invoice.currency ?? '') || !Number.isSafeInteger(invoice.amountCents) || invoice.amountCents <= 0) {
+      res.status(400).json({ error: 'This invoice needs a valid currency and amount before it can be posted.' });
+      return;
+    }
+    if (invoice.status === 'PAID') {
+      const successful = await db.select().from(paymentTransactions).where(and(
+        eq(paymentTransactions.organizationId, organizationId),
+        eq(paymentTransactions.invoiceId, invoice.id),
+        eq(paymentTransactions.status, 'SUCCESS'),
+      ));
+      const paidTotal = successful.reduce((sum, tx) => sum + tx.amountCents, 0);
+      if (!successful.length || successful.some((tx) => tx.currency !== invoice.currency) || paidTotal !== invoice.amountCents) {
+        res.status(409).json({ error: 'This invoice is marked paid, but its verified payment records do not exactly support the invoice total. Reconcile the payment before posting.' });
+        return;
+      }
+    }
+    const [existing] = await db.select().from(journalEntries).where(and(
+      eq(journalEntries.organizationId, organizationId),
+      eq(journalEntries.sourceType, 'INVOICE'),
+      eq(journalEntries.sourceId, invoice.id),
+    )).limit(1);
+    if (existing) {
+      res.json({ entry: existing, alreadyPosted: true });
+      return;
+    }
+    await ensureDefaultAccounts(organizationId);
+    const accounts = await db.select().from(chartOfAccounts).where(and(
+      eq(chartOfAccounts.organizationId, organizationId),
+      inArray(chartOfAccounts.code, ['1100', '4000']),
+      eq(chartOfAccounts.isActive, true),
+    ));
+    const receivable = accounts.find((account) => account.code === '1100');
+    const revenue = accounts.find((account) => account.code === '4000');
+    if (!receivable || !revenue) {
+      res.status(409).json({ error: 'Accounts Receivable or Service Revenue is unavailable or inactive.' });
+      return;
+    }
+    const entry = await db.transaction(async (tx) => {
+      const [created] = await tx.insert(journalEntries).values({
+        organizationId,
+        entryNumber: 'PENDING-' + Date.now() + '-INV-' + invoice.id,
+        entryDate: invoice.createdAt,
+        description: 'Invoice issued: ' + invoice.invoiceNumber + ' · ' + invoice.title,
+        reference: invoice.invoiceNumber,
+        currency: invoice.currency!,
+        sourceType: 'INVOICE',
+        sourceId: invoice.id,
+        createdByUserId: req.authUser!.id,
+      }).onConflictDoNothing().returning();
+      if (!created) return null;
+      const entryNumber = 'JE-' + invoice.createdAt.getUTCFullYear() + '-' + String(created.id).padStart(6, '0');
+      const [numbered] = await tx.update(journalEntries).set({ entryNumber })
+        .where(and(eq(journalEntries.id, created.id), eq(journalEntries.organizationId, organizationId))).returning();
+      const lines = await tx.insert(journalEntryLines).values([
+        { organizationId, journalEntryId: numbered.id, accountId: receivable.id, description: invoice.invoiceNumber + ' receivable', debitCents: invoice.amountCents, creditCents: 0 },
+        { organizationId, journalEntryId: numbered.id, accountId: revenue.id, description: invoice.title, debitCents: 0, creditCents: invoice.amountCents },
+      ]).returning();
+      return { ...numbered, lines };
+    });
+    if (!entry) {
+      const [posted] = await db.select().from(journalEntries).where(and(
+        eq(journalEntries.organizationId, organizationId), eq(journalEntries.sourceType, 'INVOICE'), eq(journalEntries.sourceId, invoice.id),
+      )).limit(1);
+      if (posted) {
+        res.json({ entry: posted, alreadyPosted: true });
+        return;
+      }
+      throw new Error('Invoice journal could not be created.');
+    }
+    res.status(201).json({ entry, alreadyPosted: false });
+  } catch (error) {
+    console.error('Post invoice to ledger failed:', error);
+    res.status(500).json({ error: 'Could not post this invoice to the ledger. No partial journal was saved.' });
+  }
+});
+
+router.post('/journal-entries/post-payment/:transactionId', requireModuleAccess('payments', 'write'), requireRole(WRITE_ROLES), async (req: AuthRequest, res) => {
+  const transactionId = Number(req.params.transactionId);
+  if (!Number.isSafeInteger(transactionId) || transactionId <= 0) {
+    res.status(400).json({ error: 'Invalid payment transaction ID.' });
+    return;
+  }
+  const organizationId = req.activeOrg!.id;
+  try {
+    const [payment] = await db.select().from(paymentTransactions).where(and(
+      eq(paymentTransactions.id, transactionId), eq(paymentTransactions.organizationId, organizationId),
+    )).limit(1);
+    if (!payment) {
+      res.status(404).json({ error: 'Payment transaction not found in this workspace.' });
+      return;
+    }
+    if (payment.provider !== 'PAYSTACK' || payment.status !== 'SUCCESS' || !payment.invoiceId) {
+      res.status(409).json({ error: 'Only verified successful Paystack payments linked to an invoice can be posted.' });
+      return;
+    }
+    const [invoice] = await db.select().from(invoices).where(and(
+      eq(invoices.id, payment.invoiceId), eq(invoices.organizationId, organizationId),
+    )).limit(1);
+    if (!invoice || !invoice.currency || payment.currency !== invoice.currency || payment.amountCents <= 0) {
+      res.status(409).json({ error: 'The payment does not match a classifiable invoice in this workspace.' });
+      return;
+    }
+    const [invoiceEntry] = await db.select().from(journalEntries).where(and(
+      eq(journalEntries.organizationId, organizationId), eq(journalEntries.sourceType, 'INVOICE'), eq(journalEntries.sourceId, invoice.id),
+    )).limit(1);
+    if (!invoiceEntry) {
+      res.status(409).json({ error: 'Post the invoice to Accounts Receivable before posting its payment.' });
+      return;
+    }
+    const [existing] = await db.select().from(journalEntries).where(and(
+      eq(journalEntries.organizationId, organizationId),
+      eq(journalEntries.sourceType, 'PAYSTACK_PAYMENT'),
+      eq(journalEntries.sourceId, payment.id),
+    )).limit(1);
+    if (existing) {
+      res.json({ entry: existing, alreadyPosted: true });
+      return;
+    }
+    const successfulPayments = await db.select().from(paymentTransactions).where(and(
+      eq(paymentTransactions.organizationId, organizationId),
+      eq(paymentTransactions.invoiceId, invoice.id),
+      eq(paymentTransactions.status, 'SUCCESS'),
+    ));
+    const paidTotal = successfulPayments.reduce((sum, tx) => sum + tx.amountCents, 0);
+    if (successfulPayments.some((tx) => tx.currency !== invoice.currency) || paidTotal > invoice.amountCents) {
+      res.status(409).json({ error: 'Verified payment total exceeds the invoice or uses a different currency. Review the transactions before posting.' });
+      return;
+    }
+    await ensureDefaultAccounts(organizationId);
+    const accounts = await db.select().from(chartOfAccounts).where(and(
+      eq(chartOfAccounts.organizationId, organizationId),
+      inArray(chartOfAccounts.code, ['1010', '1100']),
+      eq(chartOfAccounts.isActive, true),
+    ));
+    const bank = accounts.find((account) => account.code === '1010');
+    const receivable = accounts.find((account) => account.code === '1100');
+    if (!bank || !receivable) {
+      res.status(409).json({ error: 'Bank or Accounts Receivable is unavailable or inactive.' });
+      return;
+    }
+    const entry = await db.transaction(async (tx) => {
+      const [created] = await tx.insert(journalEntries).values({
+        organizationId,
+        entryNumber: 'PENDING-' + Date.now() + '-PAY-' + payment.id,
+        entryDate: payment.createdAt,
+        description: 'Payment received: ' + payment.reference,
+        reference: payment.reference,
+        currency: payment.currency,
+        sourceType: 'PAYSTACK_PAYMENT',
+        sourceId: payment.id,
+        createdByUserId: req.authUser!.id,
+      }).onConflictDoNothing().returning();
+      if (!created) return null;
+      const entryNumber = 'JE-' + payment.createdAt.getUTCFullYear() + '-' + String(created.id).padStart(6, '0');
+      const [numbered] = await tx.update(journalEntries).set({ entryNumber })
+        .where(and(eq(journalEntries.id, created.id), eq(journalEntries.organizationId, organizationId))).returning();
+      const lines = await tx.insert(journalEntryLines).values([
+        { organizationId, journalEntryId: numbered.id, accountId: bank.id, description: 'Paystack settlement · ' + payment.channel, debitCents: payment.amountCents, creditCents: 0 },
+        { organizationId, journalEntryId: numbered.id, accountId: receivable.id, description: 'Clear invoice ' + invoice.invoiceNumber, debitCents: 0, creditCents: payment.amountCents },
+      ]).returning();
+      return { ...numbered, lines };
+    });
+    if (!entry) {
+      const [posted] = await db.select().from(journalEntries).where(and(
+        eq(journalEntries.organizationId, organizationId), eq(journalEntries.sourceType, 'PAYSTACK_PAYMENT'), eq(journalEntries.sourceId, payment.id),
+      )).limit(1);
+      if (posted) {
+        res.json({ entry: posted, alreadyPosted: true });
+        return;
+      }
+      throw new Error('Payment journal could not be created.');
+    }
+    res.status(201).json({ entry, alreadyPosted: false });
+  } catch (error) {
+    console.error('Post Paystack payment to ledger failed:', error);
+    res.status(500).json({ error: 'Could not post this payment to the ledger. No partial journal was saved.' });
   }
 });
 
