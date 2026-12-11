@@ -373,6 +373,17 @@ router.get(
       { metric: 'Paid legacy invoices without currency classification (count)', value: String(s.unclassifiedPaidInvoiceCount) },
       ...s.financeByCurrency.map((item) => ({ metric: `Monthly Recurring Revenue (${item.currency})`, value: (item.mrrCents / 100).toFixed(2) })),
       { metric: 'Unclassified paid invoice value (currency unknown)', value: (s.unclassifiedPaidInvoiceCents / 100).toFixed(2) },
+      ...s.cashFlowByCurrencyMonth.flatMap((month) => (['KES', 'USD'] as const).map((currency) => ({
+        metric: `Recorded cash movement ${month.month} ${currency} (inflow / outflow / net)`,
+        value: [month[currency].inflowCents, month[currency].outflowCents, month[currency].netCents].map((amount) => (amount / 100).toFixed(2)).join(' / '),
+      }))),
+      ...s.reconciliationByCurrency.flatMap((row) => [
+        { metric: `Bank statement lines imported (${row.currency})`, value: String(row.importedCount) },
+        { metric: `Bank statement lines matched (${row.currency})`, value: String(row.matchedCount) },
+        { metric: `Bank statement lines unmatched (${row.currency})`, value: String(row.unmatchedCount) },
+        { metric: `Unmatched deposits (${row.currency})`, value: (row.unmatchedCreditCents / 100).toFixed(2) },
+        { metric: `Unmatched withdrawals (${row.currency})`, value: (row.unmatchedDebitCents / 100).toFixed(2) },
+      ]),
       { metric: 'Average GBP Audit Score', value: String(s.avgGbpScore) },
       { metric: 'Total Reviews', value: String(s.totalReviews) },
       { metric: 'Average Rating', value: String(s.avgRating) },
