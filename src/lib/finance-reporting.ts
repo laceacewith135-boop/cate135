@@ -38,8 +38,8 @@ export function buildMonthlyRecordedCashMovement(
     return months.get(month)!;
   };
   for (const invoice of invoices) {
-    const date = invoice.paidAt ?? invoice.createdAt;
-    if (invoice.status === 'PAID' && (invoice.currency === 'USD' || invoice.currency === 'KES') && inRange(date)) {
+    const date = invoice.paidAt;
+    if (invoice.status === 'PAID' && date && (invoice.currency === 'USD' || invoice.currency === 'KES') && inRange(date)) {
       ensure(date)[invoice.currency].inflowCents += invoice.amountCents;
     }
   }
