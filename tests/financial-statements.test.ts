@@ -28,7 +28,7 @@ test('balance sheet includes current earnings and balances separately by currenc
   const kes = result.find((row) => row.currency === 'KES')!;
   const usd = result.find((row) => row.currency === 'USD')!;
   assert.equal(kes.totalAssetsCents, 170000);
-  assert.equal(kes.totalLiabilitiesAndEquityCents, 150000);
+  assert.equal(kes.totalLiabilitiesAndEquityCents, 170000);
   assert.equal(kes.isBalanced, true);
   assert.equal(usd.isBalanced, true);
 });
