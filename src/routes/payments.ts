@@ -23,6 +23,7 @@ import {
   initializePaystackTransaction,
   verifyPaystackTransaction,
   verifyPaystackWebhookSignature,
+  matchesPaystackTransaction,
 } from '../lib/paystack.ts';
 import { logActivity } from '../lib/tenant.ts';
 import {
@@ -156,7 +157,10 @@ router.post('/paystack/webhook', async (req, res) => {
     if (eventType === 'charge.success') {
       const paidAmount = Number(event.data?.amount);
       const paidCurrency = String(event.data?.currency || '').toUpperCase();
-      if (!Number.isSafeInteger(paidAmount) || paidAmount !== tx.amountCents || paidCurrency !== tx.currency.toUpperCase()) {
+      if (!matchesPaystackTransaction(
+        { reference: tx.reference, amountCents: tx.amountCents, currency: tx.currency },
+        { reference, amountCents: paidAmount, currency: paidCurrency },
+      )) {
         console.warn('Paystack webhook amount/currency mismatch for reference:', reference);
         res.status(409).json({ error: 'Payment amount or currency does not match the recorded transaction.' });
         return;
@@ -581,9 +585,10 @@ router.get('/paystack/verify/:reference', requireAuth, requireOrganization, asyn
       .limit(1);
 
     if (verification.status === 'success') {
-      if (tx && (verification.reference !== tx.reference ||
-        verification.amountCents !== tx.amountCents ||
-        verification.currency.toUpperCase() !== tx.currency.toUpperCase())) {
+      if (tx && !matchesPaystackTransaction(
+        { reference: tx.reference, amountCents: tx.amountCents, currency: tx.currency },
+        { reference: verification.reference, amountCents: verification.amountCents, currency: verification.currency },
+      )) {
         console.warn('Paystack verification amount/currency/reference mismatch:', reference);
         res.status(409).json({ error: 'Verified payment details do not match the recorded transaction.' });
         return;
