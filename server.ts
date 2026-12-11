@@ -24,6 +24,7 @@ import notificationRoutes from './src/routes/notifications.ts';
 import organizationRoutes from './src/routes/organizations.ts';
 import paymentRoutes from './src/routes/payments.ts';
 import expenseRoutes from './src/routes/expenses.ts';
+import payablesRoutes from './src/routes/payables.ts';
 import bankReconciliationRoutes from './src/routes/bank-reconciliation.ts';
 import accountingRoutes from './src/routes/accounting.ts';
 import pipelineRoutes from './src/routes/pipeline.ts';
@@ -217,6 +218,7 @@ async function startServer() {
   app.use('/api/reports', reportRoutes);
   app.use('/api/payments', paymentRoutes);
   app.use('/api/expenses', expenseRoutes);
+  app.use('/api/payables', payablesRoutes);
   app.use('/api/bank-reconciliation', bankReconciliationRoutes);
   app.use('/api/accounting', accountingRoutes);
   app.use('/api/social', socialRoutes);
