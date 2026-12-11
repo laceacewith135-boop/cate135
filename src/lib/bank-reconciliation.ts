@@ -146,14 +146,15 @@ export function parseBankStatementCsv(csv: string, accountCurrency: BankCurrency
 
 export function bankMatchIsCompatible(
   bank: Pick<ParsedBankRow, 'direction' | 'amountCents' | 'currency'>,
-  target: { type: 'PAYMENT' | 'INVOICE' | 'EXPENSE' | 'SUPPLIER_PAYMENT'; amountCents: number; currency: string; status?: string; paymentMethod?: string },
+  target: { type: 'PAYMENT' | 'INVOICE' | 'EXPENSE' | 'SUPPLIER_PAYMENT' | 'CUSTOMER_REFUND'; amountCents: number; currency: string; status?: string; paymentMethod?: string },
 ): boolean {
-  const expectedDirection = target.type === 'EXPENSE' || target.type === 'SUPPLIER_PAYMENT' ? 'DEBIT' : 'CREDIT';
+  const expectedDirection = target.type === 'EXPENSE' || target.type === 'SUPPLIER_PAYMENT' || target.type === 'CUSTOMER_REFUND' ? 'DEBIT' : 'CREDIT';
   if (bank.direction !== expectedDirection || bank.amountCents !== target.amountCents || bank.currency !== target.currency) return false;
   if (target.type === 'PAYMENT' && target.status !== 'SUCCESS') return false;
   if (target.type === 'INVOICE' && target.status !== 'PAID') return false;
   if (target.type === 'EXPENSE' && !['BANK_TRANSFER', 'CARD', 'MOBILE_MONEY'].includes(target.paymentMethod ?? '')) return false;
   if (target.type === 'SUPPLIER_PAYMENT' && !['BANK_TRANSFER', 'CARD', 'MOBILE_MONEY'].includes(target.paymentMethod ?? '')) return false;
+  if (target.type === 'CUSTOMER_REFUND' && !['BANK_TRANSFER', 'CARD', 'MOBILE_MONEY'].includes(target.paymentMethod ?? '')) return false;
   return true;
 }
 
@@ -165,7 +166,7 @@ export interface LedgerPostingLine {
 
 export function ledgerPostingMatchesBankRow(
   bank: Pick<ParsedBankRow, 'direction' | 'amountCents' | 'currency'>,
-  target: { type: 'PAYMENT' | 'EXPENSE' | 'SUPPLIER_PAYMENT'; amountCents: number; currency: string },
+  target: { type: 'PAYMENT' | 'EXPENSE' | 'SUPPLIER_PAYMENT' | 'CUSTOMER_REFUND'; amountCents: number; currency: string },
   sourceType: string | null,
   entryCurrency: string,
   lines: LedgerPostingLine[],
@@ -180,6 +181,11 @@ export function ledgerPostingMatchesBankRow(
     return bank.direction === 'CREDIT' && (sourceType === 'PAYSTACK_PAYMENT' || sourceType === 'MANUAL_RECEIPT') &&
       lines.some((line) => line.accountCode === '1010' && line.debitCents === target.amountCents && line.creditCents === 0) &&
       lines.some((line) => line.accountCode === '1100' && line.creditCents === target.amountCents && line.debitCents === 0);
+  }
+  if (target.type === 'CUSTOMER_REFUND') {
+    return bank.direction === 'DEBIT' && sourceType === 'CUSTOMER_REFUND' &&
+      lines.some((line) => line.accountCode === '1100' && line.debitCents === target.amountCents && line.creditCents === 0) &&
+      lines.some((line) => line.accountCode === '1010' && line.creditCents === target.amountCents && line.debitCents === 0);
   }
   if (target.type === 'SUPPLIER_PAYMENT') {
     return bank.direction === 'DEBIT' && sourceType === 'VENDOR_BILL_PAYMENT' &&
