@@ -133,6 +133,16 @@ The existing application has a broad set of agency modules and is being improved
 
 **Branch change:** New schema defaults now use `qwen3:1.7b` and `OLLAMA`; startup migration updates AI model/provider defaults for existing PGlite databases. The website chatbot default label is now generic. Existing historical records are not rewritten.
 
+### P1 — Open registration allowed arbitrary agency-owner creation
+
+**Files:** `src/routes/auth.ts`, `src/middleware/auth.ts`
+
+**Finding:** Password registration allowed anyone to create an OWNER workspace, and first-time Firebase sign-in could independently create a user and owner workspace. This was not appropriate for a private agency-management installation.
+
+**Branch change:** Password registration is limited to the first local owner. A process-level guard prevents concurrent first-owner attempts in the local single-process runtime. First-time Firebase identities are also blocked once a user already exists; matching existing accounts can still link through Firebase sign-in. New staff/client access should be provisioned by an authorized agency workflow.
+
+**Remaining limitation:** This gate is designed for the current single-process local PGlite runtime. A future multi-instance PostgreSQL deployment needs a database-level atomic bootstrap/invitation mechanism before public exposure.
+
 ## Verification statement
 
 - GitHub Actions dependency installation completed successfully on the Linux verification job.
