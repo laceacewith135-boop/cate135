@@ -1,9 +1,10 @@
-import { and, desc, eq, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, sql } from 'drizzle-orm';
 import { Router } from 'express';
 import { z } from 'zod';
 import { db } from '../db/index.ts';
 import { calculateDaysOverdue, validateVendorBillPayment } from '../lib/payables.ts';
-import { suppliers, vendorBills, vendorBillPayments } from '../db/schema.ts';
+import { suppliers, vendorBills, vendorBillPayments, chartOfAccounts, journalEntries, journalEntryLines } from '../db/schema.ts';
+import { getVendorBillExpenseCode, getVendorBillPaymentAccountCode } from '../lib/payables.ts';
 import {
   type AuthRequest,
   requireAuth,
@@ -28,6 +29,7 @@ const billSchema = z.object({
   supplierId: z.number().int().positive(),
   billNumber: z.string().trim().min(1).max(100),
   description: z.string().trim().min(2).max(240),
+  expenseCategory: z.enum(['ADVERTISING','SOFTWARE','PAYROLL','CONTRACTORS','TRAVEL','OFFICE','EQUIPMENT','TAXES','FEES','OTHER']).default('OTHER'),
   amountCents: z.number().int().positive().max(2_000_000_000),
   currency: z.enum(['KES', 'USD']),
   billDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
@@ -42,6 +44,11 @@ const paymentSchema = z.object({
   paidAt: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   notes: z.string().trim().max(1000).default(''),
 });
+
+const DEFAULT_POSTING_ACCOUNTS = [{"code":"1000","name":"Cash on Hand","accountType":"ASSET","normalBalance":"DEBIT"},{"code":"1010","name":"Bank","accountType":"ASSET","normalBalance":"DEBIT"},{"code":"2000","name":"Accounts Payable","accountType":"LIABILITY","normalBalance":"CREDIT"},{"code":"5000","name":"Advertising Expense","accountType":"EXPENSE","normalBalance":"DEBIT"},{"code":"5100","name":"Software Expense","accountType":"EXPENSE","normalBalance":"DEBIT"},{"code":"5200","name":"Payroll Expense","accountType":"EXPENSE","normalBalance":"DEBIT"},{"code":"5300","name":"Contractor Expense","accountType":"EXPENSE","normalBalance":"DEBIT"},{"code":"5400","name":"Travel Expense","accountType":"EXPENSE","normalBalance":"DEBIT"},{"code":"5500","name":"Office Expense","accountType":"EXPENSE","normalBalance":"DEBIT"},{"code":"5600","name":"Equipment Expense","accountType":"EXPENSE","normalBalance":"DEBIT"},{"code":"5700","name":"Tax Expense","accountType":"EXPENSE","normalBalance":"DEBIT"},{"code":"5800","name":"Bank and Payment Fees","accountType":"EXPENSE","normalBalance":"DEBIT"},{"code":"5900","name":"Other Expense","accountType":"EXPENSE","normalBalance":"DEBIT"}] as const;
+async function ensurePostingAccounts(organizationId:number){ await db.insert(chartOfAccounts).values(DEFAULT_POSTING_ACCOUNTS.map(a=>({...a,organizationId,isSystem:true}))).onConflictDoNothing(); }
+function isClosedPeriod(error:unknown){return (error instanceof Error?error.message:String(error)).includes('ACCOUNTING_PERIOD_CLOSED');}
+
 function parseDate(value: string): Date | null {
   const date = new Date(value + 'T12:00:00.000Z');
   return Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== value ? null : date;
@@ -180,6 +187,36 @@ router.post('/bills', requireModuleAccess('payments', 'write'), requireRole(WRIT
   }
 });
 
+router.post('/bills/:id/post', requireModuleAccess('payments', 'write'), requireRole(WRITE_ROLES), async (req: AuthRequest, res) => {
+ const billId=Number(req.params.id), organizationId=req.activeOrg!.id;
+ if(!Number.isSafeInteger(billId)||billId<=0){res.status(400).json({error:'Invalid bill ID.'});return;}
+ try{
+  const [bill]=await db.select().from(vendorBills).where(and(eq(vendorBills.id,billId),eq(vendorBills.organizationId,organizationId))).limit(1);
+  if(!bill){res.status(404).json({error:'Supplier bill not found.'});return;}
+  if(bill.status==='VOID'){res.status(409).json({error:'Void bills cannot be posted.'});return;}
+  await ensurePostingAccounts(organizationId);
+  const [existing]=await db.select().from(journalEntries).where(and(eq(journalEntries.organizationId,organizationId),eq(journalEntries.sourceType,'VENDOR_BILL'),eq(journalEntries.sourceId,bill.id))).limit(1);
+  if(existing){res.json({entry:existing,alreadyPosted:true});return;}
+  const [supplier]=await db.select({name:suppliers.name}).from(suppliers).where(and(eq(suppliers.id,bill.supplierId),eq(suppliers.organizationId,organizationId))).limit(1);
+  const expenseCode=getVendorBillExpenseCode(bill.expenseCategory);
+  const accounts=await db.select().from(chartOfAccounts).where(and(eq(chartOfAccounts.organizationId,organizationId),inArray(chartOfAccounts.code,[expenseCode,'2000']),eq(chartOfAccounts.isActive,true)));
+  const expense=accounts.find(a=>a.code===expenseCode), payable=accounts.find(a=>a.code==='2000');
+  if(!expense||!payable){res.status(409).json({error:'The expense or Accounts Payable account is unavailable or inactive.'});return;}
+  const entry=await db.transaction(async tx=>{
+   const [created]=await tx.insert(journalEntries).values({organizationId,entryNumber:'PENDING-'+Date.now()+'-BILL-'+bill.id,entryDate:bill.billDate,description:'Supplier bill: '+(supplier?.name??'Supplier')+' · '+bill.billNumber,reference:bill.billNumber,currency:bill.currency,sourceType:'VENDOR_BILL',sourceId:bill.id,createdByUserId:req.authUser!.id}).onConflictDoNothing().returning();
+   if(!created)return null;
+   const [numbered]=await tx.update(journalEntries).set({entryNumber:'JE-'+bill.billDate.getUTCFullYear()+'-'+String(created.id).padStart(6,'0')}).where(and(eq(journalEntries.id,created.id),eq(journalEntries.organizationId,organizationId))).returning();
+   const lines=await tx.insert(journalEntryLines).values([
+    {organizationId,journalEntryId:numbered.id,accountId:expense.id,description:bill.description,debitCents:bill.amountCents,creditCents:0},
+    {organizationId,journalEntryId:numbered.id,accountId:payable.id,description:'Accounts payable · '+bill.billNumber,debitCents:0,creditCents:bill.amountCents}
+   ]).returning();
+   return {...numbered,lines};
+  });
+  if(!entry){const [posted]=await db.select().from(journalEntries).where(and(eq(journalEntries.organizationId,organizationId),eq(journalEntries.sourceType,'VENDOR_BILL'),eq(journalEntries.sourceId,bill.id))).limit(1);if(posted){res.json({entry:posted,alreadyPosted:true});return;}throw new Error('Bill journal could not be created.');}
+  res.status(201).json({entry,alreadyPosted:false});
+ }catch(error){if(isClosedPeriod(error)){res.status(409).json({error:'The bill date falls inside a closed accounting period. Reopen the period before posting.'});return;}console.error('Post supplier bill failed:',error);res.status(500).json({error:'Could not post supplier bill to the ledger.'});}
+});
+
 router.post('/bills/:id/payments', requireModuleAccess('payments', 'write'), requireRole(WRITE_ROLES), async (req: AuthRequest, res) => {
   const billId = Number(req.params.id);
   const parsed = paymentSchema.safeParse(req.body);
@@ -202,6 +239,8 @@ router.post('/bills/:id/payments', requireModuleAccess('payments', 'write'), req
       )).limit(1);
       if (!bill || bill.status === 'VOID') throw new Error('BILL_NOT_PAYABLE');
       if (bill.currency !== parsed.data.currency) throw new Error('BILL_CURRENCY_MISMATCH');
+      const [billEntry] = await tx.select().from(journalEntries).where(and(eq(journalEntries.organizationId, req.activeOrg!.id), eq(journalEntries.sourceType, 'VENDOR_BILL'), eq(journalEntries.sourceId, billId))).limit(1);
+      if (!billEntry) throw new Error('BILL_NOT_POSTED');
       const prior = await tx.select().from(vendorBillPayments).where(and(
         eq(vendorBillPayments.organizationId, req.activeOrg!.id), eq(vendorBillPayments.billId, billId),
       ));
@@ -211,7 +250,7 @@ router.post('/bills/:id/payments', requireModuleAccess('payments', 'write'), req
         billAmountCents: bill.amountCents, alreadyPaidCents: paidSoFar,
         billCurrency: bill.currency, billStatus: bill.status,
       });
-      if (!validation.valid) throw new Error(validation.error);
+      if (!validation.valid) throw new Error('BILL_OVERPAYMENT');
       const outstanding = bill.amountCents - paidSoFar;
       const [payment] = await tx.insert(vendorBillPayments).values({
         ...parsed.data, billId, organizationId: req.activeOrg!.id, paidAt,
@@ -221,11 +260,26 @@ router.post('/bills/:id/payments', requireModuleAccess('payments', 'write'), req
       await tx.update(vendorBills).set({ status: newStatus, updatedAt: new Date() }).where(and(
         eq(vendorBills.id, billId), eq(vendorBills.organizationId, req.activeOrg!.id),
       ));
-      return { payment, status: newStatus, outstandingCents: outstanding - parsed.data.amountCents };
+      const paymentAccountCode=getVendorBillPaymentAccountCode(parsed.data.paymentMethod);
+      const accounts=await tx.select().from(chartOfAccounts).where(and(eq(chartOfAccounts.organizationId,req.activeOrg!.id),inArray(chartOfAccounts.code,['2000',paymentAccountCode]),eq(chartOfAccounts.isActive,true)));
+      const payable=accounts.find(a=>a.code==='2000'), cashBank=accounts.find(a=>a.code===paymentAccountCode);
+      if(!payable||!cashBank)throw new Error('PAYABLE_PAYMENT_ACCOUNT_MISSING');
+      const [createdEntry]=await tx.insert(journalEntries).values({organizationId:req.activeOrg!.id,entryNumber:'PENDING-'+Date.now()+'-BILLPAY-'+payment.id,entryDate:paidAt,description:'Supplier bill payment · '+bill.billNumber,reference:parsed.data.reference,currency:bill.currency,sourceType:'VENDOR_BILL_PAYMENT',sourceId:payment.id,createdByUserId:req.authUser!.id}).onConflictDoNothing().returning();
+      if(!createdEntry)throw new Error('BILL_PAYMENT_JOURNAL_CONFLICT');
+      const [numbered]=await tx.update(journalEntries).set({entryNumber:'JE-'+paidAt.getUTCFullYear()+'-'+String(createdEntry.id).padStart(6,'0')}).where(and(eq(journalEntries.id,createdEntry.id),eq(journalEntries.organizationId,req.activeOrg!.id))).returning();
+      const lines=await tx.insert(journalEntryLines).values([
+        {organizationId:req.activeOrg!.id,journalEntryId:numbered.id,accountId:payable.id,description:'Reduce payable · '+bill.billNumber,debitCents:parsed.data.amountCents,creditCents:0},
+        {organizationId:req.activeOrg!.id,journalEntryId:numbered.id,accountId:cashBank.id,description:'Paid by '+parsed.data.paymentMethod.toLowerCase().replace('_',' '),debitCents:0,creditCents:parsed.data.amountCents},
+      ]).returning();
+      return { payment, status: newStatus, outstandingCents: outstanding - parsed.data.amountCents, journalEntry:{...numbered,lines} };
     });
     res.status(201).json(result);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
+    if (message === 'BILL_NOT_POSTED') { res.status(409).json({ error: 'Post this supplier bill to Accounts Payable before recording a payment.' }); return; }
+    if (message === 'PAYABLE_PAYMENT_ACCOUNT_MISSING') { res.status(409).json({ error: 'The Accounts Payable or cash/bank account is unavailable or inactive.' }); return; }
+    if (message === 'BILL_PAYMENT_JOURNAL_CONFLICT') { res.status(409).json({ error: 'This payment already has a ledger posting.' }); return; }
+    if (isClosedPeriod(error)) { res.status(409).json({ error: 'The payment date falls inside a closed accounting period. Reopen the period before recording this payment.' }); return; }
     if (message === 'BILL_NOT_FOUND') { res.status(404).json({ error: 'Supplier bill not found.' }); return; }
     if (message === 'BILL_NOT_PAYABLE') { res.status(409).json({ error: 'This bill is void and cannot be paid.' }); return; }
     if (message === 'BILL_CURRENCY_MISMATCH') { res.status(409).json({ error: 'Payment currency must match the supplier bill currency.' }); return; }
