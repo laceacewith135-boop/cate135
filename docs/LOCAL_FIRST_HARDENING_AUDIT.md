@@ -311,3 +311,8 @@ The existing application has a broad set of agency modules and is being improved
 - The selected income statement start date includes the full first day; the end date includes the full final day. Invalid or reversed date ranges are rejected.
 - Tests cover income statement totals, currency separation, balance sheet current earnings, and detection of an out-of-balance ledger.
 - Still outstanding: cash flow statement, opening-balance import workflow, invoice/payment posting, bank-to-ledger matching, period close controls, and export/print layouts.
+
+- Added a direct cash-flow view for the selected period, including opening cash, operating/investing/financing/unclassified movements, net change and closing cash.
+- Cash and bank accounts (1000 and 1010) are treated as cash equivalents for this report. Transfers between these two accounts net to zero and are excluded from cash flows.
+- The closing cash calculation is checked against the posted cash/bank ledger balance. Unknown counterpart classifications remain visible as unclassified instead of being hidden.
+- Cash-flow classifications are based on the current chart-of-accounts types and standard account codes; this is a management view and needs review when custom accounts or additional current-asset categories are introduced.
