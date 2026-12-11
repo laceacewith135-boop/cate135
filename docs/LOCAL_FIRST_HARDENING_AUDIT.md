@@ -337,3 +337,16 @@ The existing application has a broad set of agency modules and is being improved
 - Successful receipts without a corresponding journal, currency-mismatched receipts, and invoices with unclassified currency are disclosed as exceptions and excluded from currency balances.
 - Statements are built from ledger-posted records; they are not a full customer subledger with brought-forward balances or credit-note/refund support. Invoice history without a customer link is not available through the customer statement selector.
 - Printing uses the browser print function and may include surrounding application UI depending on the browser's print settings.
+
+
+## Customer credit notes — first implementation slice
+
+- Added a workspace-scoped `credit_notes` table with unique credit-note numbering per workspace. Existing invoices are not rewritten or backfilled.
+- Added a guarded API to issue a credit note only against an invoice already posted to Accounts Receivable. The amount must be positive safe integer cents, currency must exactly match the invoice, and cumulative credit notes cannot exceed the original invoice amount.
+- Each credit note and its balanced journal are saved in one database transaction. Posting debits Service Revenue and credits Accounts Receivable; the original invoice and its original amount remain unchanged.
+- Closed accounting periods are enforced by the existing journal-entry database trigger.
+- Receivables ageing subtracts posted credit notes as well as verified posted receipts. Customer statements include a separate credit-note line and distinguish receipts from credits.
+- The Receivables screen now offers an Issue credit note action for authorized users and refreshes ageing and accounting after posting.
+- Automated validation tests cover positive integer-cent amounts, currency matching, issued-invoice eligibility, over-crediting, and receivable balance calculations.
+
+**Important limits / verification still required:** This first slice uses the standard Service Revenue account rather than preserving the exact revenue/tax allocation of a source invoice. Tax, discounts, line-level credits, and credit-note PDF/email delivery are not implemented. A credit note against an already-paid invoice creates a customer credit balance; cash refunds are not yet supported. Concurrent credit-note submissions against the same invoice still need transaction-level serialization. No local runtime, database migration, typecheck, build, or test suite has been executed in this environment; GitHub Actions must confirm these changes before they are treated as verified.
