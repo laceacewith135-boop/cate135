@@ -264,7 +264,7 @@ export function PaymentsView({ activeOrg, activeRole, onNotify }: PaymentsViewPr
       return;
     }
     if (!Number.isFinite(amountCents) || amountCents < 100) {
-      onNotify('Enter an invoice amount of at least $1.00.', 'error');
+      onNotify('Enter an invoice amount of at least 1.00 in the selected currency.', 'error');
       return;
     }
 
