@@ -108,28 +108,6 @@ export async function validateOllamaBaseUrl(
       : 'Only the local Ollama service at localhost:11434 is permitted.',
   };
 
-  if (isIP(host)) {
-    if (isPrivateOrReservedIp(host)) {
-      return { ok: false, error: 'Private or reserved IP addresses are not permitted.' };
-    }
-    return { ok: true, baseUrl: `${parsed.protocol}//${parsed.host}` };
-  }
-
-  try {
-    const records = await lookup(host, { all: true });
-    if (records.length === 0) {
-      return { ok: false, error: 'Could not resolve AI endpoint host.' };
-    }
-    for (const rec of records) {
-      if (isPrivateOrReservedIp(rec.address)) {
-        return { ok: false, error: 'AI endpoint resolves to a restricted private IP.' };
-      }
-    }
-  } catch {
-    return { ok: false, error: 'Could not resolve AI endpoint hostname.' };
-  }
-
-  return { ok: true, baseUrl: `${parsed.protocol}//${parsed.host}` };
 }
 
 export interface OllamaStatusResult {
