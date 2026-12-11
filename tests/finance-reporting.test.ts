@@ -9,7 +9,8 @@ test('monthly recorded cash movement keeps USD and KES separate and respects the
     { status: 'PAID', currency: 'KES', amountCents: 250000, paidAt: date('2026-12-03T10:00:00Z'), createdAt: date('2026-11-30T10:00:00Z') },
     { status: 'SENT', currency: 'KES', amountCents: 90000, paidAt: null, createdAt: date('2026-12-04T10:00:00Z') },
     { status: 'PAID', currency: 'USD', amountCents: 10000, paidAt: date('2026-12-05T10:00:00Z'), createdAt: date('2026-12-01T10:00:00Z') },
-    { status: 'PAID', currency: null, amountCents: 50000, paidAt: date('2026-12-06T10:00:00Z'), createdAt: date('2026-12-01T10:00:00Z') },
+    { status: 'PAID', currency: 'KES', amountCents: 50000, paidAt: null, createdAt: date('2026-12-01T10:00:00Z') },
+    { status: 'PAID', currency: null, amountCents: 70000, paidAt: date('2026-12-06T10:00:00Z'), createdAt: date('2026-12-01T10:00:00Z') },
   ], [
     { currency: 'KES', amountCents: 75000, expenseDate: date('2026-12-07T10:00:00Z') },
     { currency: 'USD', amountCents: 2500, expenseDate: date('2026-12-08T10:00:00Z') },
