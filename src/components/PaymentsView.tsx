@@ -616,15 +616,17 @@ export function PaymentsView({ activeOrg, activeRole, onNotify }: PaymentsViewPr
                           {inv.status !== 'PAID' && inv.status !== 'VOID' && (
                             <button
                               type="button"
+                              disabled={!inv.currency}
+                              title={!inv.currency ? 'This legacy invoice needs a currency classification before online payment.' : 'Pay this invoice'}
                               onClick={() =>
                                 setPaystackCurrencyModal({
                                   invoiceId: inv.id,
                                   title: `${inv.invoiceNumber} - ${inv.title}`,
                                   amountCents: inv.amountCents,
-                                  currency: inv.currency ?? 'KES',
+                                  currency: inv.currency!,
                                 })
                               }
-                              className="px-2.5 py-1 rounded bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-semibold inline-flex items-center gap-1"
+                              className="px-2.5 py-1 rounded bg-blue-600 hover:bg-blue-700 disabled:bg-slate-300 disabled:cursor-not-allowed text-white text-[11px] font-semibold inline-flex items-center gap-1"
                             >
                               <ExternalLink className="w-3 h-3" />
                               Pay via Paystack
