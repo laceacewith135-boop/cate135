@@ -1,14 +1,15 @@
-import { and, asc, desc, eq, gte, inArray, lt, lte } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, inArray, lt, lte, sql } from 'drizzle-orm';
 import { Router } from 'express';
 import { z } from 'zod';
 import { db } from '../db/index.ts';
-import { accountingPeriodEvents, accountingPeriods, businesses, chartOfAccounts, contacts, creditNotes, expenses, invoices, journalEntries, journalEntryLines, paymentTransactions, users } from '../db/schema.ts';
+import { accountingPeriodEvents, accountingPeriods, businesses, chartOfAccounts, contacts, creditNotes, customerRefunds, expenses, invoices, journalEntries, journalEntryLines, paymentTransactions, users } from '../db/schema.ts';
 import { calculateTrialBalance, reverseJournalLines, validateJournalLines } from '../lib/general-ledger.ts';
 import { buildBalanceSheet, buildCashFlowStatement, buildIncomeStatement, type CashFlowJournalLine, type FinancialStatementLine } from '../lib/financial-statements.ts';
 import { getExpensePostingAccounts } from '../lib/expense-posting.ts';
 import { validateManualReceipt } from '../lib/manual-receipts.ts';
 import { calculateReceivableAging, summarizeReceivables } from '../lib/receivables.ts';
 import { validateCreditNote } from '../lib/credit-notes.ts';
+import { validateCustomerRefund } from '../lib/customer-refunds.ts';
 import {
   type AuthRequest,
   requireAuth,
@@ -1033,6 +1034,112 @@ router.post('/credit-notes', requireModuleAccess('payments', 'write'), requireRo
     if (error instanceof Error && error.message.includes('CREDIT_NOTE_')) { res.status(409).json({ error: 'That credit note could not be posted because its reference or journal already exists.' }); return; }
     console.error('Post customer credit note failed:', error);
     res.status(500).json({ error: 'Could not post this credit note. No partial credit note or journal was saved.' });
+  }
+});
+
+const customerRefundSchema = z.object({
+  creditNoteId: z.number().int().positive(),
+  refundNumber: z.string().trim().min(2).max(80),
+  reason: z.string().trim().min(5).max(240),
+  amountCents: z.number().int().positive().max(2_000_000_000),
+  method: z.enum(['CASH', 'BANK_TRANSFER', 'CARD', 'MOBILE_MONEY']),
+  reference: z.string().trim().max(120).default(''),
+  refundDate: z.string().regex(/^\\d{4}-\\d{2}-\\d{2}$/),
+});
+
+router.post('/customer-refunds', requireModuleAccess('payments', 'write'), requireRole(WRITE_ROLES), async (req: AuthRequest, res) => {
+  const parsed = customerRefundSchema.safeParse(req.body);
+  if (!parsed.success) { res.status(400).json({ error: 'Enter a credit note, refund number, reason, positive amount, method and date.' }); return; }
+  const input = parsed.data;
+  const refundDate = new Date(input.refundDate + 'T12:00:00.000Z');
+  if (refundDate.toISOString().slice(0, 10) !== input.refundDate) { res.status(400).json({ error: 'Enter a valid refund date.' }); return; }
+  const organizationId = req.activeOrg!.id;
+  try {
+    const [creditNote] = await db.select().from(creditNotes).where(and(
+      eq(creditNotes.id, input.creditNoteId), eq(creditNotes.organizationId, organizationId),
+    )).limit(1);
+    if (!creditNote) { res.status(404).json({ error: 'Posted credit note not found in this workspace.' }); return; }
+    const [invoice] = await db.select().from(invoices).where(and(
+      eq(invoices.id, creditNote.invoiceId), eq(invoices.organizationId, organizationId),
+    )).limit(1);
+    if (!invoice) { res.status(404).json({ error: 'Original invoice not found in this workspace.' }); return; }
+    await ensureDefaultAccounts(organizationId);
+    const result = await db.transaction(async tx => {
+      // Serialize all refund submissions for this invoice before re-reading refundable balances.
+      await tx.execute(sql`SELECT id FROM invoices WHERE id = ${invoice.id} AND organization_id = ${organizationId} FOR UPDATE`);
+      const [freshNote] = await tx.select().from(creditNotes).where(and(
+        eq(creditNotes.id, creditNote.id), eq(creditNotes.organizationId, organizationId),
+      )).limit(1);
+      if (!freshNote) throw new Error('REFUND_CREDIT_NOTE_NOT_FOUND');
+      const [noteJournal] = await tx.select({ id: journalEntries.id }).from(journalEntries).where(and(
+        eq(journalEntries.organizationId, organizationId), eq(journalEntries.sourceType, 'CREDIT_NOTE'), eq(journalEntries.sourceId, freshNote.id),
+      )).limit(1);
+      if (!noteJournal) throw new Error('REFUND_CREDIT_NOTE_NOT_POSTED');
+      const [paymentRows, paymentJournalRows, noteRows, noteJournalRows, refundRows] = await Promise.all([
+        tx.select().from(paymentTransactions).where(and(eq(paymentTransactions.organizationId, organizationId), eq(paymentTransactions.invoiceId, invoice.id), eq(paymentTransactions.status, 'SUCCESS'))),
+        tx.select().from(journalEntries).where(and(eq(journalEntries.organizationId, organizationId), inArray(journalEntries.sourceType, ['PAYSTACK_PAYMENT', 'MANUAL_RECEIPT']))),
+        tx.select().from(creditNotes).where(and(eq(creditNotes.organizationId, organizationId), eq(creditNotes.invoiceId, invoice.id))),
+        tx.select().from(journalEntries).where(and(eq(journalEntries.organizationId, organizationId), eq(journalEntries.sourceType, 'CREDIT_NOTE'))),
+        tx.select().from(customerRefunds).where(and(eq(customerRefunds.organizationId, organizationId), eq(customerRefunds.invoiceId, invoice.id))),
+      ]);
+      const paymentKeys = new Set(paymentJournalRows.filter(row => row.sourceId !== null).map(row => row.sourceType + ':' + row.sourceId));
+      const verifiedPaymentsCents = paymentRows.reduce((sum, payment) => {
+        const source = payment.provider === 'MANUAL' ? 'MANUAL_RECEIPT' : payment.provider === 'PAYSTACK' ? 'PAYSTACK_PAYMENT' : null;
+        return source && paymentKeys.has(source + ':' + payment.id) && payment.currency === freshNote.currency ? sum + payment.amountCents : sum;
+      }, 0);
+      const postedNoteIds = new Set(noteJournalRows.filter(row => row.sourceId !== null).map(row => row.sourceId));
+      const totalCreditedCents = noteRows.filter(note => postedNoteIds.has(note.id) && note.currency === freshNote.currency).reduce((sum, note) => sum + note.amountCents, 0);
+      const totalRefundedCents = refundRows.filter(row => row.currency === freshNote.currency).reduce((sum, row) => sum + row.amountCents, 0);
+      const alreadyRefundedForCreditNoteCents = refundRows.filter(row => row.creditNoteId === freshNote.id && row.currency === freshNote.currency).reduce((sum, row) => sum + row.amountCents, 0);
+      const validation = validateCustomerRefund({
+        amountCents: input.amountCents, creditNoteAmountCents: freshNote.amountCents,
+        alreadyRefundedForCreditNoteCents, verifiedPaymentsCents, totalCreditedCents,
+        totalRefundedCents, currency: freshNote.currency, creditNoteCurrency: freshNote.currency, method: input.method,
+      });
+      if (!validation.valid) throw new Error('REFUND_VALIDATION:' + validation.error);
+      const [duplicate] = await tx.select({ id: customerRefunds.id }).from(customerRefunds).where(and(
+        eq(customerRefunds.organizationId, organizationId), eq(customerRefunds.refundNumber, input.refundNumber),
+      )).limit(1);
+      if (duplicate) throw new Error('REFUND_NUMBER_CONFLICT');
+      const accounts = await tx.select().from(chartOfAccounts).where(and(
+        eq(chartOfAccounts.organizationId, organizationId), inArray(chartOfAccounts.code, ['1000', '1010', '4000']), eq(chartOfAccounts.isActive, true),
+      ));
+      const revenue = accounts.find(account => account.code === '4000');
+      const cashOrBank = accounts.find(account => account.code === (input.method === 'CASH' ? '1000' : '1010'));
+      if (!revenue || !cashOrBank) throw new Error('REFUND_POSTING_ACCOUNT_UNAVAILABLE');
+      const [refund] = await tx.insert(customerRefunds).values({
+        organizationId, invoiceId: invoice.id, creditNoteId: freshNote.id,
+        refundNumber: input.refundNumber, reason: input.reason, amountCents: input.amountCents,
+        currency: freshNote.currency, method: input.method, reference: input.reference,
+        refundDate, createdByUserId: req.authUser!.id,
+      }).onConflictDoNothing().returning();
+      if (!refund) throw new Error('REFUND_NUMBER_CONFLICT');
+      const [entry] = await tx.insert(journalEntries).values({
+        organizationId, entryNumber: 'PENDING-' + Date.now() + '-RF-' + refund.id,
+        entryDate: refundDate, description: 'Customer refund for credit note ' + freshNote.creditNoteNumber,
+        reference: input.reference || input.refundNumber, currency: freshNote.currency,
+        sourceType: 'CUSTOMER_REFUND', sourceId: refund.id, createdByUserId: req.authUser!.id,
+      }).onConflictDoNothing().returning();
+      if (!entry) throw new Error('REFUND_JOURNAL_CONFLICT');
+      const entryNumber = 'JE-' + refundDate.getUTCFullYear() + '-' + String(entry.id).padStart(6, '0');
+      const [numbered] = await tx.update(journalEntries).set({ entryNumber }).where(and(
+        eq(journalEntries.id, entry.id), eq(journalEntries.organizationId, organizationId),
+      )).returning();
+      const lines = await tx.insert(journalEntryLines).values([
+        { organizationId, journalEntryId: numbered.id, accountId: revenue.id, description: 'Customer refund ' + input.refundNumber, debitCents: input.amountCents, creditCents: 0 },
+        { organizationId, journalEntryId: numbered.id, accountId: cashOrBank.id, description: input.method + ' refund paid to customer', debitCents: 0, creditCents: input.amountCents },
+      ]).returning();
+      return { refund, journalEntry: { ...numbered, lines }, remainingCreditNoteRefundCents: validation.remainingCreditNoteRefundCents, remainingCustomerRefundCapacityCents: validation.remainingCustomerRefundCapacityCents };
+    });
+    res.status(201).json(result);
+  } catch (error) {
+    if (isClosedAccountingPeriodError(error)) { res.status(409).json({ error: 'The refund date falls inside a closed accounting period. Reopen the period before posting.' }); return; }
+    if (error instanceof Error && error.message.startsWith('REFUND_VALIDATION:')) { res.status(409).json({ error: error.message.slice('REFUND_VALIDATION:'.length) }); return; }
+    if (error instanceof Error && error.message === 'REFUND_CREDIT_NOTE_NOT_POSTED') { res.status(409).json({ error: 'The credit note must be posted to the ledger before recording a refund.' }); return; }
+    if (error instanceof Error && error.message === 'REFUND_NUMBER_CONFLICT') { res.status(409).json({ error: 'That refund number already exists in this workspace.' }); return; }
+    if (error instanceof Error && error.message === 'REFUND_POSTING_ACCOUNT_UNAVAILABLE') { res.status(409).json({ error: 'The Service Revenue or cash/bank account is unavailable or inactive.' }); return; }
+    console.error('Record customer refund failed:', error);
+    res.status(500).json({ error: 'Could not record this refund. No partial refund or journal was saved.' });
   }
 });
 
