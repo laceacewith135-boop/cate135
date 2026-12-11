@@ -1065,13 +1065,14 @@ router.get('/customer-statement', async (req: AuthRequest, res) => {
     const [invoiceEntries, payments, customerCreditNotes] = invoiceIds.length ? await Promise.all([
       db.select().from(journalEntries).where(and(eq(journalEntries.organizationId, organizationId), eq(journalEntries.sourceType, 'INVOICE'), inArray(journalEntries.sourceId, invoiceIds))),
       db.select().from(paymentTransactions).where(and(eq(paymentTransactions.organizationId, organizationId), eq(paymentTransactions.status, 'SUCCESS'), inArray(paymentTransactions.invoiceId, invoiceIds))),
-    ]) : [[], []];
-    const paymentIds = payments.map(row => row.id);\n    const creditNoteIds = customerCreditNotes.map(row => row.id);
-    const paymentEntries = paymentIds.length ? await db.select().from(journalEntries).where(and(
-      eq(journalEntries.organizationId, organizationId),
-      inArray(journalEntries.sourceType, ['PAYSTACK_PAYMENT', 'MANUAL_RECEIPT']),
-      inArray(journalEntries.sourceId, paymentIds),
-    )) : [];
+      db.select().from(creditNotes).where(and(eq(creditNotes.organizationId, organizationId), inArray(creditNotes.invoiceId, invoiceIds))),
+    ]) : [[], [], []];
+    const paymentIds = payments.map(row => row.id);
+    const creditNoteIds = customerCreditNotes.map(row => row.id);
+    const [paymentEntries, creditNoteEntries] = await Promise.all([
+      paymentIds.length ? db.select().from(journalEntries).where(and(eq(journalEntries.organizationId, organizationId), inArray(journalEntries.sourceType, ['PAYSTACK_PAYMENT', 'MANUAL_RECEIPT']), inArray(journalEntries.sourceId, paymentIds))) : Promise.resolve([]),
+      creditNoteIds.length ? db.select().from(journalEntries).where(and(eq(journalEntries.organizationId, organizationId), eq(journalEntries.sourceType, 'CREDIT_NOTE'), inArray(journalEntries.sourceId, creditNoteIds))) : Promise.resolve([]),
+    ]);
     const invoiceEntryById = new Map<number, string>();
     for (const entry of invoiceEntries) if (entry.sourceId !== null) invoiceEntryById.set(entry.sourceId, entry.entryNumber);
     const postedPaymentKeys = new Set(paymentEntries.filter(entry => entry.sourceId !== null).map(entry => entry.sourceType + ':' + entry.sourceId));
