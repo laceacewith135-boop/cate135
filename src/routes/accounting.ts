@@ -937,7 +937,7 @@ const creditNoteSchema = z.object({
   reason: z.string().trim().min(5).max(240),
   amountCents: z.number().int().positive().max(2_000_000_000),
   currency: z.enum(['KES', 'USD']),
-  creditDate: z.string().regex(/^\\d{4}-\\d{2}-\\d{2}$/),
+  creditDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
 });
 
 router.post('/credit-notes', requireModuleAccess('payments', 'write'), requireRole(WRITE_ROLES), async (req: AuthRequest, res) => {
