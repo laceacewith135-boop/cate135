@@ -43,6 +43,10 @@ interface ExpenseRow {
 interface ChartAccountRow { id: number; code: string; name: string; accountType: string; normalBalance: string; isActive: boolean; }
 interface TrialBalanceRow { accountId: number; accountCode: string; accountName: string; accountType: string; currency: 'USD' | 'KES'; debitCents: number; creditCents: number; debitBalanceCents: number; creditBalanceCents: number; }
 interface TrialBalanceCurrency { currency: 'USD' | 'KES'; totalDebitCents: number; totalCreditCents: number; isBalanced: boolean; }
+interface StatementRow { accountId: number; accountCode: string; accountName: string; amountCents: number; }
+interface IncomeStatementCurrency { currency: 'KES' | 'USD'; revenue: StatementRow[]; expenses: StatementRow[]; totalRevenueCents: number; totalExpenseCents: number; netIncomeCents: number; }
+interface BalanceSheetCurrency { currency: 'KES' | 'USD'; assets: StatementRow[]; liabilities: StatementRow[]; equity: StatementRow[]; currentEarningsCents: number; totalAssetsCents: number; totalLiabilitiesCents: number; totalEquityCents: number; totalLiabilitiesAndEquityCents: number; differenceCents: number; isBalanced: boolean; }
+interface FinancialStatementsPayload { period: { from: string; to: string }; incomeStatement: IncomeStatementCurrency[]; balanceSheet: BalanceSheetCurrency[]; basis: string; }
 interface JournalLineDraft { accountId: string; description: string; debit: string; credit: string; }
 interface JournalEntryRow { id: number; entryNumber: string; entryDate: string; description: string; reference: string; currency: 'USD' | 'KES'; lines: Array<{ id: number; accountId: number; debitCents: number; creditCents: number; account: ChartAccountRow }> }
 
@@ -130,7 +134,7 @@ function formatDate(iso: string | null): string {
 }
 
 export function PaymentsView({ activeOrg, activeRole, onNotify }: PaymentsViewProps) {
-  const [tab, setTab] = useState<'invoices' | 'packages' | 'transactions' | 'expenses' | 'reconciliation' | 'accounting'>('invoices');
+  const [tab, setTab] = useState<'invoices' | 'packages' | 'transactions' | 'expenses' | 'reconciliation' | 'accounting' | 'statements'>('invoices');
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
   const [loading, setLoading] = useState(true);
   const [data, setData] = useState<PaymentsPayload | null>(null);
@@ -139,6 +143,10 @@ export function PaymentsView({ activeOrg, activeRole, onNotify }: PaymentsViewPr
   const [journalEntries, setJournalEntries] = useState<JournalEntryRow[]>([]);
   const [trialBalance, setTrialBalance] = useState<{ rows: TrialBalanceRow[]; currencies: TrialBalanceCurrency[] }>({ rows: [], currencies: [] });
   const [accountingLoading, setAccountingLoading] = useState(false);
+  const [statementLoading, setStatementLoading] = useState(false);
+  const [statementFrom, setStatementFrom] = useState(new Date(new Date().getFullYear(), 0, 1).toISOString().slice(0, 10));
+  const [statementTo, setStatementTo] = useState(new Date().toISOString().slice(0, 10));
+  const [financialStatements, setFinancialStatements] = useState<FinancialStatementsPayload | null>(null);
   const [journalFormOpen, setJournalFormOpen] = useState(false);
   const [journalSaving, setJournalSaving] = useState(false);
   const [journalDate, setJournalDate] = useState(new Date().toISOString().slice(0, 10));
@@ -244,6 +252,22 @@ export function PaymentsView({ activeOrg, activeRole, onNotify }: PaymentsViewPr
   useEffect(() => {
     if (tab === 'accounting') loadAccounting();
   }, [tab, loadAccounting]);
+
+  const loadFinancialStatements = useCallback(async () => {
+    setStatementLoading(true);
+    try {
+      const result = await apiRequest<FinancialStatementsPayload>('/api/accounting/financial-statements?from=' + encodeURIComponent(statementFrom) + '&asOf=' + encodeURIComponent(statementTo));
+      setFinancialStatements(result);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Could not load financial statements.', 'error');
+    } finally {
+      setStatementLoading(false);
+    }
+  }, [activeOrg.id, statementFrom, statementTo, onNotify]);
+
+  useEffect(() => {
+    if (tab === 'statements') loadFinancialStatements();
+  }, [tab, loadFinancialStatements]);
 
   async function saveJournalEntry(event: FormEvent) {
     event.preventDefault();
@@ -657,6 +681,7 @@ export function PaymentsView({ activeOrg, activeRole, onNotify }: PaymentsViewPr
                 { value: 'expenses', label: 'Expenses' },
                 { value: 'reconciliation', label: 'Bank Reconciliation' },
                 { value: 'accounting', label: 'General Ledger' },
+                { value: 'statements', label: 'Financial Statements' },
               ]}
             />
 
@@ -751,6 +776,59 @@ export function PaymentsView({ activeOrg, activeRole, onNotify }: PaymentsViewPr
 
       {loading || !data ? (
         <SkeletonRows rows={5} />
+      ) : tab === 'statements' ? (
+        <section className="space-y-4">
+          <div className="bg-white border border-slate-200 rounded-xl p-4">
+            <div className="flex flex-wrap items-end justify-between gap-3">
+              <div><h2 className="text-sm font-semibold text-slate-900">Financial Statement Period</h2><p className="text-xs text-slate-500 mt-1">Income Statement covers the selected period. Balance Sheet is as at the ending date.</p></div>
+              <div className="flex flex-wrap items-end gap-2">
+                <label className="text-[11px] text-slate-600">From<input type="date" value={statementFrom} max={statementTo} onChange={e=>setStatementFrom(e.target.value)} className="block mt-1 h-9 px-2 border rounded text-xs"/></label>
+                <label className="text-[11px] text-slate-600">To / As at<input type="date" value={statementTo} min={statementFrom} onChange={e=>setStatementTo(e.target.value)} className="block mt-1 h-9 px-2 border rounded text-xs"/></label>
+                <button type="button" onClick={loadFinancialStatements} disabled={statementLoading || !statementFrom || !statementTo || statementFrom>statementTo} className="h-9 px-3 rounded-lg bg-blue-600 text-white text-xs font-semibold disabled:opacity-50">{statementLoading?'Generating…':'Generate reports'}</button>
+              </div>
+            </div>
+            <p className="mt-3 text-[11px] text-amber-800 bg-amber-50 border border-amber-100 rounded-lg p-3">These reports use posted General Ledger journals only. Unposted invoices, payments and expenses are not included. KES and USD are shown separately; no exchange rates are assumed.</p>
+          </div>
+          {statementLoading ? <div className="bg-white rounded-xl p-10 text-center text-xs text-slate-500">Generating financial statements…</div> : financialStatements ? (
+            <>
+              <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+                {financialStatements.incomeStatement.map(report=><div key={report.currency} className="bg-white border border-slate-200 rounded-xl p-4">
+                  <h3 className="text-sm font-semibold text-slate-900">{report.currency} · Income Statement</h3>
+                  <p className="text-[11px] text-slate-500 mt-1">{financialStatements.period.from} to {financialStatements.period.to}</p>
+                  <div className="mt-4 space-y-2 text-xs">
+                    <div className="font-semibold text-slate-700">Revenue</div>
+                    {report.revenue.map(row=><div key={row.accountId} className="flex justify-between gap-3"><span>{row.accountCode} · {row.accountName}</span><span className="tabular-nums">{formatCurrency(row.amountCents,report.currency)}</span></div>)}
+                    <div className="border-t pt-2 flex justify-between font-semibold"><span>Total revenue</span><span>{formatCurrency(report.totalRevenueCents,report.currency)}</span></div>
+                    <div className="font-semibold text-slate-700 pt-2">Expenses</div>
+                    {report.expenses.map(row=><div key={row.accountId} className="flex justify-between gap-3"><span>{row.accountCode} · {row.accountName}</span><span className="tabular-nums">{formatCurrency(row.amountCents,report.currency)}</span></div>)}
+                    <div className="border-t pt-2 flex justify-between font-semibold"><span>Total expenses</span><span>{formatCurrency(report.totalExpenseCents,report.currency)}</span></div>
+                    <div className="border-t-2 border-slate-300 pt-3 flex justify-between text-sm font-bold"><span>{report.netIncomeCents>=0?'Net income':'Net loss'}</span><span>{formatCurrency(Math.abs(report.netIncomeCents),report.currency)}</span></div>
+                    {report.revenue.length===0&&report.expenses.length===0&&<p className="text-slate-500 py-3">No revenue or expense journals in this period.</p>}
+                  </div>
+                </div>)}
+              </div>
+              <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+                {financialStatements.balanceSheet.map(report=><div key={report.currency} className="bg-white border border-slate-200 rounded-xl p-4">
+                  <div className="flex justify-between gap-3"><h3 className="text-sm font-semibold text-slate-900">{report.currency} · Balance Sheet</h3><span className={report.isBalanced?'text-emerald-700':'text-rose-700'}>{report.isBalanced?'Balanced':'Difference detected'}</span></div>
+                  <p className="text-[11px] text-slate-500 mt-1">As at {financialStatements.period.to}</p>
+                  <div className="mt-4 space-y-2 text-xs">
+                    <div className="font-semibold text-slate-700">Assets</div>
+                    {report.assets.map(row=><div key={row.accountId} className="flex justify-between gap-3"><span>{row.accountCode} · {row.accountName}</span><span>{formatCurrency(row.amountCents,report.currency)}</span></div>)}
+                    <div className="border-t pt-2 flex justify-between font-semibold"><span>Total assets</span><span>{formatCurrency(report.totalAssetsCents,report.currency)}</span></div>
+                    <div className="font-semibold text-slate-700 pt-2">Liabilities</div>
+                    {report.liabilities.map(row=><div key={row.accountId} className="flex justify-between gap-3"><span>{row.accountCode} · {row.accountName}</span><span>{formatCurrency(row.amountCents,report.currency)}</span></div>)}
+                    <div className="font-semibold text-slate-700 pt-2">Equity</div>
+                    {report.equity.map(row=><div key={row.accountId} className="flex justify-between gap-3"><span>{row.accountCode} · {row.accountName}</span><span>{formatCurrency(row.amountCents,report.currency)}</span></div>)}
+                    <div className="flex justify-between"><span>Current earnings (unclosed)</span><span>{formatCurrency(report.currentEarningsCents,report.currency)}</span></div>
+                    <div className="border-t-2 border-slate-300 pt-3 flex justify-between font-bold"><span>Liabilities + equity</span><span>{formatCurrency(report.totalLiabilitiesAndEquityCents,report.currency)}</span></div>
+                    {!report.isBalanced&&<p className="text-rose-700 bg-rose-50 rounded p-2">Unbalanced by {formatCurrency(Math.abs(report.differenceCents),report.currency)}. Review journal completeness and account classifications.</p>}
+                    {report.assets.length===0&&report.liabilities.length===0&&report.equity.length===0&&report.currentEarningsCents===0&&<p className="text-slate-500 py-3">No posted balance sheet activity as at this date.</p>}
+                  </div>
+                </div>)}
+              </div>
+            </>
+          ) : <div className="bg-white rounded-xl p-8 text-center text-xs text-slate-500">Choose a period and generate the reports.</div>}
+        </section>
       ) : tab === 'accounting' ? (
         <section className="space-y-4">
           <div className="bg-white border border-slate-200 rounded-xl p-4">
