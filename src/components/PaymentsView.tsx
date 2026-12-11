@@ -70,12 +70,13 @@ interface PaystackInfo {
 
 interface PaymentsPayload {
   summary: {
-    totalCollectedCents: number;
-    mrrCents: number;
-    outstandingCents: number;
+    totalCollectedByCurrency: { USD: number; KES: number; unclassified: number };
+    mrrByCurrency: { USD: number; KES: number; unclassified: number };
+    outstandingByCurrency: { USD: number; KES: number; unclassified: number };
+    unclassifiedInvoiceCount: number;
     overdueCount: number;
     draftCount: number;
-    paystackTotalCollected: number;
+    paystackTotalCollectedByCurrency: { USD: number; KES: number; unclassified: number };
     paystackSuccessCount: number;
     paystackPendingCount: number;
     paystackFailedCount: number;
@@ -105,6 +106,10 @@ function formatCurrency(cents: number, currency = 'USD'): string {
     currency: 'USD',
     maximumFractionDigits: 2,
   });
+}
+
+function formatCurrencyBreakdown(values: { USD: number; KES: number }): string {
+  return `KES ${(values.KES / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} · ${formatCurrency(values.USD, 'USD')}`;
 }
 
 function formatDate(iso: string | null): string {
@@ -504,20 +509,20 @@ export function PaymentsView({ activeOrg, activeRole, onNotify }: PaymentsViewPr
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           <KpiMetricCard
             label="Collected Revenue"
-            value={formatCurrency(data.summary.totalCollectedCents)}
+            value={formatCurrencyBreakdown(data.summary.totalCollectedByCurrency)}
             icon={<DollarSign className="w-4 h-4 text-emerald-600" />}
             accentTone="success"
-            detail={`Paystack: ${formatCurrency(data.summary.paystackTotalCollected)} (${data.summary.paystackSuccessCount} paid)`}
+            detail={`Paystack: ${formatCurrencyBreakdown(data.summary.paystackTotalCollectedByCurrency)} · ${data.summary.unclassifiedInvoiceCount} legacy invoices unclassified`}
           />
           <KpiMetricCard
             label="Recurring Retainers (MRR)"
-            value={formatCurrency(data.summary.mrrCents)}
+            value={formatCurrencyBreakdown(data.summary.mrrByCurrency)}
             icon={<CreditCard className="w-4 h-4 text-blue-600" />}
             detail="Active recurring plans"
           />
           <KpiMetricCard
             label="Outstanding Balance"
-            value={formatCurrency(data.summary.outstandingCents)}
+            value={formatCurrencyBreakdown(data.summary.outstandingByCurrency)}
             icon={<FileText className="w-4 h-4 text-amber-600" />}
             detail={`${data.summary.overdueCount} overdue · ${data.summary.draftCount} drafts`}
           />
