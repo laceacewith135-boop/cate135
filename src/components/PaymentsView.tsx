@@ -952,7 +952,7 @@ export function PaymentsView({ activeOrg, activeRole, onNotify }: PaymentsViewPr
             >
               <option value="ALL">All Statuses</option>
               <option value="DRAFT">Draft</option>
-              <option value="SENT">Sent / Awaiting Payment</option>
+              <option value="SENT">Sent / Awaiting Payment</option><option value="PARTIALLY_PAID">Partially Paid</option>
               <option value="PAID">Paid</option>
               <option value="OVERDUE">Overdue</option>
               <option value="VOID">Void</option>
@@ -1133,7 +1133,7 @@ export function PaymentsView({ activeOrg, activeRole, onNotify }: PaymentsViewPr
               <div className="overflow-x-auto"><table className="w-full text-left"><thead><tr className="bg-slate-50 text-[11px] text-slate-600"><th className="p-3">Date</th><th className="p-3">Details</th><th className="p-3">Type</th><th className="p-3">Amount</th><th className="p-3">Match</th><th className="p-3">Action</th></tr></thead><tbody className="divide-y text-xs">
                 {bankRows.filter(r=>!selectedBankAccount||r.bankAccountId===Number(selectedBankAccount)).map(row=>{
                   const candidates = row.direction==='CREDIT'
-                    ? (data?.transactions ?? []).filter(t=>t.provider==='PAYSTACK'&&t.status==='SUCCESS'&&t.amountCents===row.amountCents&&t.currency===row.currency&&journalEntries.some(entry=>entry.sourceType==='PAYSTACK_PAYMENT'&&entry.sourceId===t.id)).map(t=>({key:'PAYMENT:'+t.id,label:'Posted payment '+t.reference+' · '+formatCurrency(t.amountCents,t.currency)}))
+                    ? (data?.transactions ?? []).filter(t=>['PAYSTACK','MANUAL'].includes(t.provider)&&t.status==='SUCCESS'&&t.amountCents===row.amountCents&&t.currency===row.currency&&journalEntries.some(entry=>['PAYSTACK_PAYMENT','MANUAL_RECEIPT'].includes(entry.sourceType ?? '')&&entry.sourceId===t.id)).map(t=>({key:'PAYMENT:'+t.id,label:'Posted payment '+t.reference+' · '+formatCurrency(t.amountCents,t.currency)}))
                     : expenses.filter(e=>e.postedJournalEntryNumber&&e.amountCents===row.amountCents&&e.currency===row.currency&&['BANK_TRANSFER','CARD','MOBILE_MONEY'].includes(e.paymentMethod)&&journalEntries.some(entry=>entry.sourceType==='EXPENSE'&&entry.sourceId===e.id)).map(e=>({key:'EXPENSE:'+e.id,label:'Posted expense '+e.description+' · '+formatCurrency(e.amountCents,e.currency)}));
                   return <tr key={row.id}><td className="p-3 whitespace-nowrap">{formatDate(row.transactionDate)}</td><td className="p-3 min-w-[180px]"><div className="font-medium">{row.description}</div><div className="text-[10px] text-slate-500">{row.reference||'No reference'}</div></td><td className="p-3">{row.direction}</td><td className="p-3 font-semibold whitespace-nowrap">{formatCurrency(row.amountCents,row.currency)}</td><td className="p-3 min-w-[220px]">
                     {row.matchType==='UNMATCHED' ? <select value={matchSelections[row.id]??''} onChange={e=>setMatchSelections({...matchSelections,[row.id]:e.target.value})} className="h-8 w-full border rounded px-2 text-[11px]"><option value="">Select exact match…</option>{candidates.map(item=><option key={item.key} value={item.key}>{item.label}</option>)}</select> : <span className={row.matchType==='IGNORED'?'text-slate-500':'text-emerald-700 font-semibold'}>{row.matchType}{row.matchedRecordId? ' #'+row.matchedRecordId:''}</span>}
