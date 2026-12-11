@@ -4,6 +4,7 @@ import { db } from '../db/index.ts';
 import {
   appointments,
   businesses,
+  bankStatementTransactions,
   campaigns,
   contacts,
   deals,
@@ -54,6 +55,7 @@ async function buildOrganizationReport(orgId: number, range: string) {
     allDeals,
     allInvoices,
     allExpenses,
+    allBankStatementTransactions,
     allAppointments,
     allTasks,
     allCampaigns,
@@ -72,6 +74,7 @@ async function buildOrganizationReport(orgId: number, range: string) {
     db.select().from(deals).where(eq(deals.organizationId, orgId)),
     db.select().from(invoices).where(eq(invoices.organizationId, orgId)),
     db.select().from(expenses).where(eq(expenses.organizationId, orgId)),
+    db.select().from(bankStatementTransactions).where(eq(bankStatementTransactions.organizationId, orgId)),
     db.select().from(appointments).where(eq(appointments.organizationId, orgId)),
     db.select().from(tasks).where(eq(tasks.organizationId, orgId)),
     db.select().from(campaigns).where(eq(campaigns.organizationId, orgId)),
@@ -116,6 +119,52 @@ async function buildOrganizationReport(orgId: number, range: string) {
       .reduce((sum, e) => sum + e.amountCents, 0);
     const mrrCents = allInvoices.filter((i) => i.currency === currency && i.isRecurring && i.status === 'PAID').reduce((sum, i) => sum + i.amountCents, 0);
     return { currency, revenueCents, expenseCents, netCents: revenueCents - expenseCents, mrrCents };
+  });
+  // Monthly operational cash movement is based on paid invoices and recorded expenses.
+  // It is not a bank-statement cash-flow statement or accrual-basis P&L.
+  const cashFlowByMonth = new Map<string, { month: string; USD: { inflowCents: number; outflowCents: number; netCents: number }; KES: { inflowCents: number; outflowCents: number; netCents: number } }>();
+  const ensureMonth = (date: Date) => {
+    const month = date.toISOString().slice(0, 7);
+    if (!cashFlowByMonth.has(month)) cashFlowByMonth.set(month, {
+      month,
+      USD: { inflowCents: 0, outflowCents: 0, netCents: 0 },
+      KES: { inflowCents: 0, outflowCents: 0, netCents: 0 },
+    });
+    return cashFlowByMonth.get(month)!;
+  };
+  for (const invoice of allInvoices) {
+    const date = invoice.paidAt ?? invoice.createdAt;
+    if (invoice.status === 'PAID' && invoice.currency && inRange(date)) {
+      const row = ensureMonth(date);
+      row[invoice.currency as 'USD' | 'KES'].inflowCents += invoice.amountCents;
+    }
+  }
+  for (const expense of allExpenses) {
+    if (inRange(expense.expenseDate)) {
+      const row = ensureMonth(expense.expenseDate);
+      row[expense.currency as 'USD' | 'KES'].outflowCents += expense.amountCents;
+    }
+  }
+  const cashFlowByCurrencyMonth = Array.from(cashFlowByMonth.values()).sort((a, b) => a.month.localeCompare(b.month)).map((row) => {
+    row.USD.netCents = row.USD.inflowCents - row.USD.outflowCents;
+    row.KES.netCents = row.KES.inflowCents - row.KES.outflowCents;
+    return row;
+  });
+  const reconciliationByCurrency = (['USD', 'KES'] as const).map((currency) => {
+    const rows = allBankStatementTransactions.filter((row) => row.currency === currency && inRange(row.transactionDate));
+    const credits = rows.filter((row) => row.direction === 'CREDIT');
+    const debits = rows.filter((row) => row.direction === 'DEBIT');
+    return {
+      currency,
+      importedCount: rows.length,
+      matchedCount: rows.filter((row) => ['PAYMENT', 'INVOICE', 'EXPENSE'].includes(row.matchType)).length,
+      unmatchedCount: rows.filter((row) => row.matchType === 'UNMATCHED').length,
+      ignoredCount: rows.filter((row) => row.matchType === 'IGNORED').length,
+      creditCents: credits.reduce((sum, row) => sum + row.amountCents, 0),
+      debitCents: debits.reduce((sum, row) => sum + row.amountCents, 0),
+      unmatchedCreditCents: credits.filter((row) => row.matchType === 'UNMATCHED').reduce((sum, row) => sum + row.amountCents, 0),
+      unmatchedDebitCents: debits.filter((row) => row.matchType === 'UNMATCHED').reduce((sum, row) => sum + row.amountCents, 0),
+    };
   });
   const unclassifiedInvoices = allInvoices.filter((i) => !i.currency);
   const unclassifiedPaidInvoices = unclassifiedInvoices.filter((i) => i.status === 'PAID' && inRange(i.paidAt ?? i.createdAt));
@@ -189,6 +238,8 @@ async function buildOrganizationReport(orgId: number, range: string) {
           ? Math.round((wonInRange.length / (wonInRange.length + lostInRange.length)) * 100)
           : 0,
       financeByCurrency,
+      cashFlowByCurrencyMonth,
+      reconciliationByCurrency,
       unclassifiedPaidInvoiceCount,
       unclassifiedPaidInvoiceCents,
       appointmentsInRange: allAppointments.filter((a) => inRange(a.startsAt)).length,
