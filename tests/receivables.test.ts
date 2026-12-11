@@ -26,3 +26,16 @@ test('receivable summaries separate currencies and exclude unposted or fully pai
  assert.equal(summary.USD.totalCents,7500);
  assert.equal(summary.KES.days1to30Cents,7500);
 });
+
+test('posted credit notes reduce receivables without changing the gross invoice value',()=>{
+ const asOf=new Date('2026-12-11T12:00:00Z');
+ const row=calculateReceivableAging({
+  invoiceId:5,invoiceNumber:'INV-5',title:'Services',customerName:'Client',
+  amountCents:10000,paidCents:2500,creditedCents:1500,currency:'KES',
+  dueAt:new Date('2026-12-01T12:00:00Z'),status:'PARTIALLY_PAID',postedJournalEntryNumber:'JE-5',
+ },asOf);
+ assert.equal(row.amountCents,10000);
+ assert.equal(row.paidCents,2500);
+ assert.equal(row.creditedCents,1500);
+ assert.equal(row.outstandingCents,6000);
+});
