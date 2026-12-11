@@ -73,26 +73,17 @@ export async function initDbSchema(): Promise<void> {
       // ignore
     }
     try {
+      // Retry against the existing data directory only. Never delete or replace
+      // a user's database automatically: a failed open may be recoverable.
       const retried = wrapPgClient(new PGlite(dataDir));
       await retried.waitReady;
       global._activePgClient = retried;
       client = retried;
-    } catch {
-      try {
-        if (fs.existsSync(dataDir)) {
-          fs.rmSync(dataDir, { recursive: true, force: true });
-        }
-        fs.mkdirSync(dataDir, { recursive: true });
-        const fresh = wrapPgClient(new PGlite(dataDir));
-        await fresh.waitReady;
-        global._activePgClient = fresh;
-        client = fresh;
-      } catch {
-        const memoryFallback = wrapPgClient(new PGlite());
-        await memoryFallback.waitReady;
-        global._activePgClient = memoryFallback;
-        client = memoryFallback;
-      }
+    } catch (retryErr) {
+      global._activePgClient = undefined;
+      throw new Error(
+        `Local database could not be opened. Existing data was left untouched at "${dataDir}". Stop the app, make a copy of that directory, then follow the documented recovery/restore procedure. Original error: ${retryErr instanceof Error ? retryErr.message : String(retryErr)}`,
+      );
     }
   }
 
@@ -178,6 +169,7 @@ export async function initDbSchema(): Promise<void> {
     }
   } catch (err) {
     console.error('Failed to initialize database schema:', err);
+    throw err;
   }
 }
 
