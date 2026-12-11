@@ -22,6 +22,7 @@ import {
   websites,
 } from '../db/schema.ts';
 import { serializeCsv } from '../lib/csv.ts';
+import { buildMonthlyRecordedCashMovement, summariseBankReconciliation } from '../lib/finance-reporting.ts';
 import { computePaidVsOrganicComparison } from '../lib/google-ads-analytics.ts';
 import {
   type AuthRequest,
@@ -120,52 +121,9 @@ async function buildOrganizationReport(orgId: number, range: string) {
     const mrrCents = allInvoices.filter((i) => i.currency === currency && i.isRecurring && i.status === 'PAID').reduce((sum, i) => sum + i.amountCents, 0);
     return { currency, revenueCents, expenseCents, netCents: revenueCents - expenseCents, mrrCents };
   });
-  // Monthly operational cash movement is based on paid invoices and recorded expenses.
-  // It is not a bank-statement cash-flow statement or accrual-basis P&L.
-  const cashFlowByMonth = new Map<string, { month: string; USD: { inflowCents: number; outflowCents: number; netCents: number }; KES: { inflowCents: number; outflowCents: number; netCents: number } }>();
-  const ensureMonth = (date: Date) => {
-    const month = date.toISOString().slice(0, 7);
-    if (!cashFlowByMonth.has(month)) cashFlowByMonth.set(month, {
-      month,
-      USD: { inflowCents: 0, outflowCents: 0, netCents: 0 },
-      KES: { inflowCents: 0, outflowCents: 0, netCents: 0 },
-    });
-    return cashFlowByMonth.get(month)!;
-  };
-  for (const invoice of allInvoices) {
-    const date = invoice.paidAt ?? invoice.createdAt;
-    if (invoice.status === 'PAID' && invoice.currency && inRange(date)) {
-      const row = ensureMonth(date);
-      row[invoice.currency as 'USD' | 'KES'].inflowCents += invoice.amountCents;
-    }
-  }
-  for (const expense of allExpenses) {
-    if (inRange(expense.expenseDate)) {
-      const row = ensureMonth(expense.expenseDate);
-      row[expense.currency as 'USD' | 'KES'].outflowCents += expense.amountCents;
-    }
-  }
-  const cashFlowByCurrencyMonth = Array.from(cashFlowByMonth.values()).sort((a, b) => a.month.localeCompare(b.month)).map((row) => {
-    row.USD.netCents = row.USD.inflowCents - row.USD.outflowCents;
-    row.KES.netCents = row.KES.inflowCents - row.KES.outflowCents;
-    return row;
-  });
-  const reconciliationByCurrency = (['USD', 'KES'] as const).map((currency) => {
-    const rows = allBankStatementTransactions.filter((row) => row.currency === currency && inRange(row.transactionDate));
-    const credits = rows.filter((row) => row.direction === 'CREDIT');
-    const debits = rows.filter((row) => row.direction === 'DEBIT');
-    return {
-      currency,
-      importedCount: rows.length,
-      matchedCount: rows.filter((row) => ['PAYMENT', 'INVOICE', 'EXPENSE'].includes(row.matchType)).length,
-      unmatchedCount: rows.filter((row) => row.matchType === 'UNMATCHED').length,
-      ignoredCount: rows.filter((row) => row.matchType === 'IGNORED').length,
-      creditCents: credits.reduce((sum, row) => sum + row.amountCents, 0),
-      debitCents: debits.reduce((sum, row) => sum + row.amountCents, 0),
-      unmatchedCreditCents: credits.filter((row) => row.matchType === 'UNMATCHED').reduce((sum, row) => sum + row.amountCents, 0),
-      unmatchedDebitCents: debits.filter((row) => row.matchType === 'UNMATCHED').reduce((sum, row) => sum + row.amountCents, 0),
-    };
-  });
+  // Operational summaries are deliberately separate from formal bank and accrual accounting.
+  const cashFlowByCurrencyMonth = buildMonthlyRecordedCashMovement(allInvoices, allExpenses, start, end);
+  const reconciliationByCurrency = summariseBankReconciliation(allBankStatementTransactions, start, end);
   const unclassifiedInvoices = allInvoices.filter((i) => !i.currency);
   const unclassifiedPaidInvoices = unclassifiedInvoices.filter((i) => i.status === 'PAID' && inRange(i.paidAt ?? i.createdAt));
   const unclassifiedPaidInvoiceCount = unclassifiedPaidInvoices.length;
