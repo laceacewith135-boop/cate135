@@ -36,7 +36,7 @@ interface InvoiceRow {
 }
 
 interface ReceivableRow { invoiceId:number; invoiceNumber:string; title:string; customerName:string; amountCents:number; paidCents:number; outstandingCents:number; currency:'KES'|'USD'|null; dueAt:string|null; daysOverdue:number|null; agingBucket:'CURRENT'|'1_30'|'31_60'|'61_90'|'90_PLUS'|'NO_DUE_DATE'; status:string; postedJournalEntryNumber:string|null; paymentCurrencyMismatch:boolean; }
-interface ReceivablesPayload { asOf:string; receivables:ReceivableRow[]; summary:Record<'KES'|'USD',{totalCents:number;currentCents:number;days1to30Cents:number;days31to60Cents:number;days61to90Cents:number;over90Cents:number;noDueDateCents:number;invoiceCount:number}>; unpostedCount:number; unclassifiedCurrencyCount:number; paymentCurrencyMismatchCount:number; basis:string; }
+interface ReceivablesPayload { asOf:string; receivables:ReceivableRow[]; summary:Record<'KES'|'USD',{totalCents:number;currentCents:number;days1to30Cents:number;days31to60Cents:number;days61to90Cents:number;over90Cents:number;noDueDateCents:number;invoiceCount:number}>; unpostedCount:number; unclassifiedCurrencyCount:number; paymentCurrencyMismatchCount:number; unpostedSuccessfulPaymentCount:number; basis:string; }
 interface SupplierRow { id:number; name:string; contactName:string; email:string; phone:string; taxNumber:string; address:string; notes:string; isActive:boolean; }
 interface VendorBillRow { id:number; supplierId:number; supplierName:string; billNumber:string; description:string; expenseCategory:string; amountCents:number; currency:'KES'|'USD'; billDate:string; dueAt:string; status:string; paidCents:number; outstandingCents:number; daysOverdue:number; postedJournalEntryNumber?:string|null; }
 interface ExpenseRow {
@@ -1311,6 +1311,7 @@ export function PaymentsView({ activeOrg, activeRole, onNotify }: PaymentsViewPr
                 {receivables.unpostedCount>0&&<p>{receivables.unpostedCount} issued invoice(s) have outstanding balances but are not posted to the General Ledger; they are excluded from the ledger-based total.</p>}
                 {receivables.unclassifiedCurrencyCount>0&&<p>{receivables.unclassifiedCurrencyCount} outstanding invoice(s) have no verified currency classification.</p>}
                 {receivables.paymentCurrencyMismatchCount>0&&<p>{receivables.paymentCurrencyMismatchCount} invoice(s) have successful payment records with a currency mismatch. Those payments are not applied to the invoice balance.</p>}
+                {receivables.unpostedSuccessfulPaymentCount>0&&<p>{receivables.unpostedSuccessfulPaymentCount} successful payment record(s) do not have a matching ledger journal. They are excluded from the ageing calculation until reconciled.</p>}
               </div>}
               <div className="bg-white border rounded-xl overflow-hidden">
                 <div className="px-4 py-3 border-b"><h3 className="text-sm font-semibold">Open invoice balances</h3></div>
