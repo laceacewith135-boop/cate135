@@ -411,6 +411,34 @@ export const journalEntryLines = pgTable(
   },
 );
 
+export const accountingPeriods = pgTable(
+  'accounting_periods',
+  {
+    id: serial('id').primaryKey(),
+    organizationId: integer('organization_id').references(() => organizations.id, { onDelete: 'cascade' }).notNull(),
+    periodStart: timestamp('period_start').notNull(),
+    periodEnd: timestamp('period_end').notNull(),
+    status: text('status').notNull().default('OPEN'),
+    closedAt: timestamp('closed_at'),
+    closedByUserId: integer('closed_by_user_id').references(() => users.id, { onDelete: 'set null' }),
+    reopenedAt: timestamp('reopened_at'),
+    reopenedByUserId: integer('reopened_by_user_id').references(() => users.id, { onDelete: 'set null' }),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (table) => [uniqueIndex('accounting_periods_org_start_idx').on(table.organizationId, table.periodStart)],
+);
+
+export const accountingPeriodEvents = pgTable('accounting_period_events', {
+  id: serial('id').primaryKey(),
+  organizationId: integer('organization_id').references(() => organizations.id, { onDelete: 'cascade' }).notNull(),
+  accountingPeriodId: integer('accounting_period_id').references(() => accountingPeriods.id, { onDelete: 'cascade' }).notNull(),
+  action: text('action').notNull(),
+  reason: text('reason').notNull(),
+  performedByUserId: integer('performed_by_user_id').references(() => users.id, { onDelete: 'set null' }),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
 export const emailTemplates = pgTable('email_templates', {
   id: serial('id').primaryKey(),
   organizationId: integer('organization_id')
