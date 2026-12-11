@@ -319,6 +319,44 @@ export const expenses = pgTable(
   },
 );
 
+export const bankAccounts = pgTable(
+  'bank_accounts',
+  {
+    id: serial('id').primaryKey(),
+    organizationId: integer('organization_id').references(() => organizations.id, { onDelete: 'cascade' }).notNull(),
+    name: text('name').notNull(),
+    bankName: text('bank_name').notNull().default(''),
+    currency: text('currency').notNull(),
+    accountLast4: text('account_last4').notNull().default(''),
+    isActive: boolean('is_active').notNull().default(true),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+);
+
+export const bankStatementTransactions = pgTable(
+  'bank_statement_transactions',
+  {
+    id: serial('id').primaryKey(),
+    organizationId: integer('organization_id').references(() => organizations.id, { onDelete: 'cascade' }).notNull(),
+    bankAccountId: integer('bank_account_id').references(() => bankAccounts.id, { onDelete: 'cascade' }).notNull(),
+    fingerprint: text('fingerprint').notNull(),
+    transactionDate: timestamp('transaction_date').notNull(),
+    description: text('description').notNull(),
+    reference: text('reference').notNull().default(''),
+    direction: text('direction').notNull(),
+    amountCents: integer('amount_cents').notNull(),
+    currency: text('currency').notNull(),
+    matchType: text('match_type').notNull().default('UNMATCHED'),
+    matchedRecordId: integer('matched_record_id'),
+    matchedAt: timestamp('matched_at'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [
+    uniqueIndex('bank_statement_account_fingerprint_idx').on(table.bankAccountId, table.fingerprint),
+  ],
+);
+
 export const emailTemplates = pgTable('email_templates', {
   id: serial('id').primaryKey(),
   organizationId: integer('organization_id')
