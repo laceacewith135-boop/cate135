@@ -34,7 +34,7 @@ router.get('/', async (req: AuthRequest, res) => {
       .orderBy(desc(expenses.expenseDate));
     const posted = await db.select({ sourceId: journalEntries.sourceId, entryNumber: journalEntries.entryNumber })
       .from(journalEntries).where(and(eq(journalEntries.organizationId, req.activeOrg!.id), eq(journalEntries.sourceType, 'EXPENSE')));
-    const postedByExpense = new Map(posted.filter((row) => row.sourceId !== null).map((row) => [row.sourceId!, row.entryNumber]));
+    const postedByExpense = new Map(posted.filter((row) => row.sourceId !== null).map((row) => [row.sourceId!, row.entryNumber] as const));
     res.json({ expenses: rows.map((expense) => ({ ...expense, postedJournalEntryNumber: postedByExpense.get(expense.id) ?? null })) });
   } catch (error) {
     console.error('Load expenses failed:', error);
