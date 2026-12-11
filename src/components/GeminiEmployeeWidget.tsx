@@ -152,7 +152,7 @@ export function GeminiEmployeeWidget({ currentUserEmail = 'Agency Owner', onNavi
           </div>
           <div className="text-left">
             <div className="text-xs font-semibold tracking-tight flex items-center gap-1.5">
-              Gemini AI Employee
+              Local AI Employee
               <span className="inline-block w-2 h-2 rounded-full bg-emerald-400" />
             </div>
             <div className="text-[10px] text-slate-400 truncate max-w-[160px]">Signed in as {currentUserEmail}</div>
@@ -168,7 +168,7 @@ export function GeminiEmployeeWidget({ currentUserEmail = 'Agency Owner', onNavi
               </div>
               <div>
                 <h3 className="text-xs font-semibold flex items-center gap-1.5">
-                  Gemini AI Employee
+                  Local AI Employee
                   <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-400 font-mono">Local Ollama</span>
                 </h3>
                 <p className="text-[10px] text-slate-400 truncate max-w-[220px]">{currentUserEmail}</p>
