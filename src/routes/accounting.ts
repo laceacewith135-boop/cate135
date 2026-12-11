@@ -3,7 +3,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { db } from '../db/index.ts';
 import { chartOfAccounts, expenses, invoices, journalEntries, journalEntryLines, paymentTransactions } from '../db/schema.ts';
-import { calculateTrialBalance, validateJournalLines } from '../lib/general-ledger.ts';
+import { calculateTrialBalance, reverseJournalLines, validateJournalLines } from '../lib/general-ledger.ts';
 import { buildBalanceSheet, buildCashFlowStatement, buildIncomeStatement, type CashFlowJournalLine, type FinancialStatementLine } from '../lib/financial-statements.ts';
 import { getExpensePostingAccounts } from '../lib/expense-posting.ts';
 import { validateManualReceipt } from '../lib/manual-receipts.ts';
@@ -237,6 +237,92 @@ router.post('/journal-entries', requireModuleAccess('payments', 'write'), requir
   } catch (error) {
     console.error('Post journal entry failed:', error);
     res.status(500).json({ error: 'Could not post journal entry. No partial journal was saved.' });
+  }
+});
+
+router.post('/journal-entries/:entryId/reverse', requireModuleAccess('payments', 'write'), requireRole(WRITE_ROLES), async (req: AuthRequest, res) => {
+  const entryId = Number(req.params.entryId);
+  const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim() : '';
+  const reversalDateValue = req.body?.reversalDate;
+  if (!Number.isSafeInteger(entryId) || entryId <= 0 || reason.length < 3 || reason.length > 240 ||
+      typeof reversalDateValue !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(reversalDateValue)) {
+    res.status(400).json({ error: 'Provide a valid journal entry, reversal reason and reversal date.' });
+    return;
+  }
+  const reversalDate = new Date(reversalDateValue + 'T12:00:00.000Z');
+  if (Number.isNaN(reversalDate.getTime()) || reversalDate.toISOString().slice(0, 10) !== reversalDateValue) {
+    res.status(400).json({ error: 'Enter a valid reversal date.' });
+    return;
+  }
+  const organizationId = req.activeOrg!.id;
+  try {
+    const [original] = await db.select().from(journalEntries).where(and(
+      eq(journalEntries.id, entryId),
+      eq(journalEntries.organizationId, organizationId),
+    )).limit(1);
+    if (!original) {
+      res.status(404).json({ error: 'Journal entry not found in this workspace.' });
+      return;
+    }
+    if (original.reversalOfId) {
+      res.status(409).json({ error: 'A reversal entry cannot itself be reversed. Post a correcting journal instead.' });
+      return;
+    }
+    const [existingReversal] = await db.select().from(journalEntries).where(and(
+      eq(journalEntries.organizationId, organizationId),
+      eq(journalEntries.reversalOfId, original.id),
+    )).limit(1);
+    if (existingReversal) {
+      res.status(409).json({ error: 'This journal entry has already been reversed.', reversalEntryNumber: existingReversal.entryNumber });
+      return;
+    }
+    const originalLines = await db.select().from(journalEntryLines).where(and(
+      eq(journalEntryLines.organizationId, organizationId),
+      eq(journalEntryLines.journalEntryId, original.id),
+    ));
+    const reversedLines = reverseJournalLines(originalLines);
+    const validation = validateJournalLines(reversedLines);
+    if (!validation.valid) {
+      res.status(409).json({ error: 'The original journal lines are not valid for reversal.', details: validation.error });
+      return;
+    }
+    const result = await db.transaction(async (tx) => {
+      const [created] = await tx.insert(journalEntries).values({
+        organizationId,
+        entryNumber: 'PENDING-REV-' + Date.now() + '-' + original.id,
+        entryDate: reversalDate,
+        description: 'Reversal of ' + original.entryNumber + ': ' + reason,
+        reference: 'REV-' + original.entryNumber,
+        currency: original.currency,
+        reversalOfId: original.id,
+        createdByUserId: req.authUser!.id,
+      }).onConflictDoNothing().returning();
+      if (!created) return null;
+      const entryNumber = 'JE-' + reversalDate.getUTCFullYear() + '-' + String(created.id).padStart(6, '0');
+      const [numbered] = await tx.update(journalEntries).set({ entryNumber })
+        .where(and(eq(journalEntries.id, created.id), eq(journalEntries.organizationId, organizationId))).returning();
+      const lines = await tx.insert(journalEntryLines).values(reversedLines.map((line) => ({
+        organizationId,
+        journalEntryId: numbered.id,
+        accountId: line.accountId,
+        description: line.description || '',
+        debitCents: line.debitCents,
+        creditCents: line.creditCents,
+      }))).returning();
+      return { ...numbered, lines };
+    });
+    if (!result) {
+      const [existing] = await db.select().from(journalEntries).where(and(
+        eq(journalEntries.organizationId, organizationId),
+        eq(journalEntries.reversalOfId, original.id),
+      )).limit(1);
+      res.status(409).json({ error: 'This journal entry has already been reversed.', reversalEntryNumber: existing?.entryNumber });
+      return;
+    }
+    res.status(201).json({ reversal: result, totals: validation });
+  } catch (error) {
+    console.error('Reverse journal entry failed:', error);
+    res.status(500).json({ error: 'Could not reverse this journal entry. The original entry was not changed.' });
   }
 });
 
