@@ -1,0 +1,53 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { bankMatchIsCompatible, parseBankStatementCsv } from '../src/lib/bank-reconciliation.ts';
+
+test('parses quoted bank CSV rows, KES values, credits and debits', () => {
+  const result = parseBankStatementCsv(
+    'date,description,amount,reference\n11/12/2026,"Client, invoice 104",12500.00,MPESA-1\n2026-12-10,Office rent,-3500.50,RENT-1',
+    'KES',
+  );
+  assert.equal(result.errors.length, 0);
+  assert.equal(result.rows.length, 2);
+  assert.equal(result.rows[0].direction, 'CREDIT');
+  assert.equal(result.rows[0].amountCents, 1_250_000);
+  assert.equal(result.rows[0].reference, 'MPESA-1');
+  assert.equal(result.rows[1].direction, 'DEBIT');
+  assert.equal(result.rows[1].amountCents, 350_050);
+});
+
+test('rejects malformed rows, unsupported currency and invalid amount precision', () => {
+  const result = parseBankStatementCsv(
+    'date,description,amount,currency\n2026-12-11,Client payment,100.001,KES\n2026-12-11,Wrong currency,20,USD\nnot-a-date,Missing date,10,KES',
+    'KES',
+  );
+  assert.equal(result.rows.length, 0);
+  assert.equal(result.errors.length, 3);
+});
+
+test('requires mandatory CSV columns and caps import size', () => {
+  assert.equal(parseBankStatementCsv('date,amount\n2026-12-11,10', 'USD').errors.length, 1);
+  assert.match(parseBankStatementCsv('x'.repeat(1_000_001), 'USD').errors[0].message, /1 MB/);
+});
+
+test('duplicate statement rows receive the same fingerprint', () => {
+  const csv = 'date,description,amount,reference\n2026-12-11,Client payment,125.00,ABC';
+  const first = parseBankStatementCsv(csv, 'USD').rows[0].fingerprint;
+  const second = parseBankStatementCsv(csv, 'USD').rows[0].fingerprint;
+  assert.equal(first, second);
+});
+
+test('only exact same-currency credits match successful payments', () => {
+  const bank = { direction: 'CREDIT' as const, amountCents: 50000, currency: 'KES' };
+  assert.equal(bankMatchIsCompatible(bank, { type: 'PAYMENT', amountCents: 50000, currency: 'KES', status: 'SUCCESS' }), true);
+  assert.equal(bankMatchIsCompatible(bank, { type: 'PAYMENT', amountCents: 50000, currency: 'KES', status: 'PENDING' }), false);
+  assert.equal(bankMatchIsCompatible(bank, { type: 'PAYMENT', amountCents: 49999, currency: 'KES', status: 'SUCCESS' }), false);
+  assert.equal(bankMatchIsCompatible(bank, { type: 'PAYMENT', amountCents: 50000, currency: 'USD', status: 'SUCCESS' }), false);
+});
+
+test('only exact same-currency debits match expenses', () => {
+  const bank = { direction: 'DEBIT' as const, amountCents: 9000, currency: 'USD' };
+  assert.equal(bankMatchIsCompatible(bank, { type: 'EXPENSE', amountCents: 9000, currency: 'USD' }), true);
+  assert.equal(bankMatchIsCompatible(bank, { type: 'EXPENSE', amountCents: 9000, currency: 'KES' }), false);
+  assert.equal(bankMatchIsCompatible({ ...bank, direction: 'CREDIT' }, { type: 'EXPENSE', amountCents: 9000, currency: 'USD' }), false);
+});
