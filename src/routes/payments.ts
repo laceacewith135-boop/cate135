@@ -50,6 +50,7 @@ const createInvoiceSchema = z.object({
   contactId: z.number().int().positive().nullable().optional(),
   title: z.string().trim().min(2).max(180),
   amountCents: z.number().int().min(100).max(100_000_000),
+  currency: z.enum(['USD', 'KES']),
   isRecurring: z.boolean().default(false),
   status: z.enum(['DRAFT', 'SENT', 'PAID']).default('SENT'),
   dueAt: z.string().datetime().nullable().optional(),
@@ -503,6 +504,14 @@ router.post(
         res.status(404).json({ error: 'Invoice not found.' });
         return;
       }
+      if (!inv.currency) {
+        res.status(409).json({ error: 'This legacy invoice has no recorded currency. Create a new invoice with an explicit currency before accepting online payment.' });
+        return;
+      }
+      if (inv.currency !== currency) {
+        res.status(409).json({ error: 'Checkout currency must match the invoice currency.' });
+        return;
+      }
 
       const creds = await getOrgPaystackCredentials(orgId);
       if (!creds.secretKey) {
@@ -698,6 +707,7 @@ router.post(
           invoiceNumber: buildInvoiceNumber(),
           title: d.title,
           amountCents: d.amountCents,
+          currency: d.currency,
           isRecurring: d.isRecurring,
           status: d.status,
           dueAt: d.dueAt ? new Date(d.dueAt) : new Date(Date.now() + 14 * 86_400_000),
