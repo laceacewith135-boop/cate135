@@ -7,6 +7,7 @@ import {
   campaigns,
   contacts,
   deals,
+  expenses,
   forms,
   formSubmissions,
   gbpProfiles,
@@ -52,6 +53,7 @@ async function buildOrganizationReport(orgId: number, range: string) {
     allContacts,
     allDeals,
     allInvoices,
+    allExpenses,
     allAppointments,
     allTasks,
     allCampaigns,
@@ -69,6 +71,7 @@ async function buildOrganizationReport(orgId: number, range: string) {
     db.select().from(contacts).where(eq(contacts.organizationId, orgId)),
     db.select().from(deals).where(eq(deals.organizationId, orgId)),
     db.select().from(invoices).where(eq(invoices.organizationId, orgId)),
+    db.select().from(expenses).where(eq(expenses.organizationId, orgId)),
     db.select().from(appointments).where(eq(appointments.organizationId, orgId)),
     db.select().from(tasks).where(eq(tasks.organizationId, orgId)),
     db.select().from(campaigns).where(eq(campaigns.organizationId, orgId)),
@@ -110,6 +113,18 @@ async function buildOrganizationReport(orgId: number, range: string) {
   const mrrCents = allInvoices
     .filter((i) => i.isRecurring && i.status === 'PAID')
     .reduce((sum, i) => sum + i.amountCents, 0);
+
+  const financeByCurrency = (['USD', 'KES'] as const).map((currency) => {
+    const revenueCents = allInvoices
+      .filter((i) => i.currency === currency && i.status === 'PAID' && inRange(i.paidAt ?? i.createdAt))
+      .reduce((sum, i) => sum + i.amountCents, 0);
+    const expenseCents = allExpenses
+      .filter((e) => e.currency === currency && inRange(e.expenseDate))
+      .reduce((sum, e) => sum + e.amountCents, 0);
+    return { currency, revenueCents, expenseCents, netCents: revenueCents - expenseCents };
+  });
+  const unclassifiedInvoices = allInvoices.filter((i) => !i.currency);
+  const unclassifiedPaidInvoiceCount = unclassifiedInvoices.filter((i) => i.status === 'PAID' && inRange(i.paidAt ?? i.createdAt)).length;
 
   const industryCounts = new Map<string, { businesses: number; contacts: number; wonValueCents: number }>();
   for (const b of allBusinesses) {
@@ -179,6 +194,8 @@ async function buildOrganizationReport(orgId: number, range: string) {
           : 0,
       paidRevenueInRangeCents,
       mrrCents,
+      financeByCurrency,
+      unclassifiedPaidInvoiceCount,
       appointmentsInRange: allAppointments.filter((a) => inRange(a.startsAt)).length,
       tasksCompletedInRange: allTasks.filter((t) => t.status === 'DONE' && inRange(t.completedAt))
         .length,
@@ -238,7 +255,12 @@ router.get(
       { metric: 'Open Pipeline (USD)', value: (s.openPipelineCents / 100).toFixed(2) },
       { metric: 'Deals Won in Period', value: String(s.dealsWonInRange) },
       { metric: 'Win Rate (%)', value: String(s.winRatePercent) },
-      { metric: 'Paid Revenue in Period (USD)', value: (s.paidRevenueInRangeCents / 100).toFixed(2) },
+      ...s.financeByCurrency.flatMap((item) => [
+        { metric: `Paid Revenue in Period (${item.currency})`, value: (item.revenueCents / 100).toFixed(2) },
+        { metric: `Recorded Expenses in Period (${item.currency})`, value: (item.expenseCents / 100).toFixed(2) },
+        { metric: `Net After Recorded Expenses (${item.currency})`, value: (item.netCents / 100).toFixed(2) },
+      ]),
+      { metric: 'Paid legacy invoices without currency classification (count)', value: String(s.unclassifiedPaidInvoiceCount) },
       { metric: 'Monthly Recurring Revenue (USD)', value: (s.mrrCents / 100).toFixed(2) },
       { metric: 'Average GBP Audit Score', value: String(s.avgGbpScore) },
       { metric: 'Total Reviews', value: String(s.totalReviews) },
