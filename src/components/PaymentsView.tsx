@@ -35,7 +35,9 @@ interface InvoiceRow {
   postedJournalEntryNumber?: string | null;
 }
 
-interface ReceivableRow { invoiceId:number; invoiceNumber:string; title:string; customerName:string; amountCents:number; paidCents:number; outstandingCents:number; currency:'KES'|'USD'|null; dueAt:string|null; daysOverdue:number|null; agingBucket:'CURRENT'|'1_30'|'31_60'|'61_90'|'90_PLUS'|'NO_DUE_DATE'; status:string; postedJournalEntryNumber:string|null; paymentCurrencyMismatch:boolean; }
+interface ReceivableRow { invoiceId:number; businessId:number|null; contactId:number|null; invoiceNumber:string; title:string; customerName:string; amountCents:number; paidCents:number; outstandingCents:number; currency:'KES'|'USD'|null; dueAt:string|null; daysOverdue:number|null; agingBucket:'CURRENT'|'1_30'|'31_60'|'61_90'|'90_PLUS'|'NO_DUE_DATE'; status:string; postedJournalEntryNumber:string|null; paymentCurrencyMismatch:boolean; }
+interface CustomerStatementLine { date:string; type:'INVOICE'|'RECEIPT'; reference:string; description:string; currency:'KES'|'USD'|null; debitCents:number; creditCents:number; balanceCents:number|null; journalEntryNumber:string|null; }
+interface CustomerStatementPayload { customerName:string; generatedAt:string; lines:CustomerStatementLine[]; totals:Record<'KES'|'USD',{invoicedCents:number;receivedCents:number;balanceCents:number}>; excludedUnpostedPayments:number; excludedCurrencyMismatches:number; unclassifiedInvoices:number; basis:string; }
 interface ReceivablesPayload { asOf:string; receivables:ReceivableRow[]; summary:Record<'KES'|'USD',{totalCents:number;currentCents:number;days1to30Cents:number;days31to60Cents:number;days61to90Cents:number;over90Cents:number;noDueDateCents:number;invoiceCount:number}>; unpostedCount:number; unclassifiedCurrencyCount:number; paymentCurrencyMismatchCount:number; unpostedSuccessfulPaymentCount:number; basis:string; }
 interface SupplierRow { id:number; name:string; contactName:string; email:string; phone:string; taxNumber:string; address:string; notes:string; isActive:boolean; }
 interface VendorBillRow { id:number; supplierId:number; supplierName:string; billNumber:string; description:string; expenseCategory:string; amountCents:number; currency:'KES'|'USD'; billDate:string; dueAt:string; status:string; paidCents:number; outstandingCents:number; daysOverdue:number; postedJournalEntryNumber?:string|null; }
@@ -153,6 +155,8 @@ export function PaymentsView({ activeOrg, activeRole, onNotify }: PaymentsViewPr
   const [supplierReconPayments, setSupplierReconPayments] = useState<SupplierPaymentReconRow[]>([]);
   const [receivables, setReceivables] = useState<ReceivablesPayload | null>(null);
   const [receivablesLoading, setReceivablesLoading] = useState(false);
+  const [customerStatement, setCustomerStatement] = useState<CustomerStatementPayload|null>(null);
+  const [customerStatementLoading, setCustomerStatementLoading] = useState(false);
   const [suppliers, setSuppliers] = useState<SupplierRow[]>([]);
   const [vendorBills, setVendorBills] = useState<VendorBillRow[]>([]);
   const [payablesLoading, setPayablesLoading] = useState(false);
@@ -524,6 +528,17 @@ export function PaymentsView({ activeOrg, activeRole, onNotify }: PaymentsViewPr
     } catch(err) { onNotify(err instanceof Error ? err.message : 'Could not record bill payment.','error'); }
     finally { setPayableSaving(false); }
   }
+
+  const loadCustomerStatement = useCallback(async (row: ReceivableRow) => {
+    const params = row.businessId ? 'businessId=' + row.businessId : row.contactId ? 'contactId=' + row.contactId : '';
+    if (!params) { onNotify('This invoice has no linked customer record for a statement.', 'error'); return; }
+    setCustomerStatementLoading(true);
+    try {
+      const result = await apiRequest<CustomerStatementPayload>('/api/accounting/customer-statement?' + params);
+      setCustomerStatement(result);
+    } catch (err) { onNotify(err instanceof Error ? err.message : 'Could not load customer statement.', 'error'); }
+    finally { setCustomerStatementLoading(false); }
+  }, [activeOrg.id, onNotify]);
 
   const loadReceivables = useCallback(async () => {
     setReceivablesLoading(true);
