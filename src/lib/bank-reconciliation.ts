@@ -44,15 +44,27 @@ function parseCsvLine(line: string): string[] {
 function parseStatementDate(raw: string): Date | null {
   const value = raw.trim();
   let date: Date;
-  const dmy = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(value);
+  const dmy = /^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:[ T](\d{1,2}):(\d{2})(?::(\d{2}))?)?$/.exec(value);
   if (dmy) {
     // Bank statements commonly use DD/MM/YYYY; do not guess US MM/DD/YYYY.
-    date = new Date(Date.UTC(Number(dmy[3]), Number(dmy[2]) - 1, Number(dmy[1]), 12));
+    const hour = dmy[4] ? Number(dmy[4]) : 12;
+    const minute = dmy[5] ? Number(dmy[5]) : 0;
+    const second = dmy[6] ? Number(dmy[6]) : 0;
+    if (hour > 23 || minute > 59 || second > 59) return null;
+    date = new Date(Date.UTC(Number(dmy[3]), Number(dmy[2]) - 1, Number(dmy[1]), hour, minute, second));
     if (date.getUTCDate() !== Number(dmy[1]) || date.getUTCMonth() !== Number(dmy[2]) - 1) return null;
   } else {
     date = new Date(value);
   }
   return Number.isNaN(date.getTime()) ? null : date;
+}
+
+function parseMagnitude(raw: string): number | null {
+  const normalized = raw.replace(/[\\s,]/g, '');
+  if (!/^\\d+(?:\\.\\d{1,2})?$/.test(normalized)) return null;
+  const amountCents = Math.round(Number(normalized) * 100);
+  if (!Number.isSafeInteger(amountCents) || amountCents < 0 || amountCents > 2_000_000_000) return null;
+  return amountCents;
 }
 
 function parseSignedAmount(raw: string): { amountCents: number; direction: BankDirection } | null {
@@ -80,13 +92,15 @@ export function parseBankStatementCsv(csv: string, accountCurrency: BankCurrency
     return { rows, errors: [{ line: 1, message: 'Invalid CSV header row.' }] };
   }
   const find = (...names: string[]) => headers.findIndex((header) => names.includes(header));
-  const dateIndex = find('date', 'transaction_date', 'transactiondate');
+  const dateIndex = find('date', 'transaction_date', 'transactiondate', 'completion_time', 'completion_date', 'value_date');
   const descriptionIndex = find('description', 'details', 'narration', 'transaction_details');
   const amountIndex = find('amount', 'signed_amount');
+  const creditIndex = find('credit', 'paid_in', 'deposit', 'deposits', 'money_in');
+  const debitIndex = find('debit', 'withdrawn', 'withdrawal', 'withdrawals', 'money_out');
   const currencyIndex = find('currency');
-  const referenceIndex = find('reference', 'transaction_id', 'ref');
-  if (dateIndex < 0 || descriptionIndex < 0 || amountIndex < 0) {
-    return { rows, errors: [{ line: 1, message: 'Required columns: date, description, amount. Optional: reference, currency.' }] };
+  const referenceIndex = find('reference', 'transaction_id', 'ref', 'receipt_no', 'receipt_number');
+  if (dateIndex < 0 || descriptionIndex < 0 || (amountIndex < 0 && creditIndex < 0 && debitIndex < 0)) {
+    return { rows, errors: [{ line: 1, message: 'Required columns: date, description, and either signed amount or credit/debit columns. Optional: reference, currency.' }] };
   }
 
   const fingerprintOccurrences = new Map<string, number>();
@@ -100,16 +114,28 @@ export function parseBankStatementCsv(csv: string, accountCurrency: BankCurrency
     }
     const date = parseStatementDate(values[dateIndex] ?? '');
     const description = (values[descriptionIndex] ?? '').trim();
-    const signed = parseSignedAmount(values[amountIndex] ?? '');
+    let signed = amountIndex >= 0 && (values[amountIndex] ?? '').trim()
+      ? parseSignedAmount(values[amountIndex] ?? '')
+      : null;
+    if (!signed && amountIndex < 0 || (!signed && amountIndex >= 0 && !(values[amountIndex] ?? '').trim())) {
+      const creditRaw = creditIndex >= 0 ? (values[creditIndex] ?? '').trim() : '';
+      const debitRaw = debitIndex >= 0 ? (values[debitIndex] ?? '').trim() : '';
+      const credit = creditRaw ? parseMagnitude(creditRaw) : 0;
+      const debit = debitRaw ? parseMagnitude(debitRaw) : 0;
+      if (credit !== null && debit !== null && ((credit > 0 && debit > 0) || credit + debit > 0)) {
+        if (credit > 0 && debit === 0) signed = { amountCents: credit, direction: 'CREDIT' };
+        else if (debit > 0 && credit === 0) signed = { amountCents: debit, direction: 'DEBIT' };
+      }
+    }
     const rowCurrency = currencyIndex >= 0 ? (values[currencyIndex] ?? '').trim().toUpperCase() : accountCurrency;
-    if (!date) errors.push({ line: i + 1, message: 'Invalid date; use YYYY-MM-DD or DD/MM/YYYY.' });
+    if (!date) errors.push({ line: i + 1, message: 'Invalid date; use ISO date/time or DD/MM/YYYY with optional time.' });
     if (!description || description.length > 500) errors.push({ line: i + 1, message: 'Description is required and must be at most 500 characters.' });
-    if (!signed) errors.push({ line: i + 1, message: 'Amount must be a non-zero number with at most two decimal places; negative values are debits.' });
+    if (!signed) errors.push({ line: i + 1, message: 'Enter one non-zero credit or debit amount with at most two decimal places. For signed amount columns, negative values are debits.' });
     if (rowCurrency !== accountCurrency) errors.push({ line: i + 1, message: 'Transaction currency does not match the selected bank account currency.' });
     if (!date || !signed || !description || description.length > 500 || rowCurrency !== accountCurrency) continue;
 
     const reference = referenceIndex >= 0 ? (values[referenceIndex] ?? '').trim().slice(0, 180) : '';
-    const canonical = [date.toISOString().slice(0, 10), description.toLowerCase(), reference, signed.direction, signed.amountCents, accountCurrency].join('|');
+    const canonical = [date.toISOString(), description.toLowerCase(), reference, signed.direction, signed.amountCents, accountCurrency].join('|');
     const occurrence = fingerprintOccurrences.get(canonical) ?? 0;
     fingerprintOccurrences.set(canonical, occurrence + 1);
     const fingerprint = createHash('sha256').update(canonical + '|' + occurrence).digest('hex');
