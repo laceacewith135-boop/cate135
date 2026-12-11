@@ -2,7 +2,7 @@ import { and, desc, eq, ne } from 'drizzle-orm';
 import { Router } from 'express';
 import { z } from 'zod';
 import { db } from '../db/index.ts';
-import { bankAccounts, bankStatementTransactions, chartOfAccounts, expenses, journalEntries, journalEntryLines, paymentTransactions } from '../db/schema.ts';
+import { bankAccounts, bankStatementTransactions, chartOfAccounts, expenses, journalEntries, journalEntryLines, paymentTransactions, vendorBillPayments, vendorBills } from '../db/schema.ts';
 import {
   type AuthRequest,
   requireAuth,
@@ -118,7 +118,7 @@ router.post('/accounts/:id/import', requireModuleAccess('payments', 'write'), re
 
 router.post('/transactions/:id/match', requireModuleAccess('payments', 'write'), requireRole(WRITE_ROLES), async (req: AuthRequest, res) => {
   const transactionId = Number(req.params.id);
-  const target = z.object({ type: z.enum(['PAYMENT', 'EXPENSE']), recordId: z.number().int().positive() }).safeParse(req.body);
+  const target = z.object({ type: z.enum(['PAYMENT', 'EXPENSE', 'SUPPLIER_PAYMENT']), recordId: z.number().int().positive() }).safeParse(req.body);
   if (!Number.isSafeInteger(transactionId) || transactionId <= 0 || !target.success) {
     res.status(400).json({ error: 'Invalid reconciliation match details.' });
     return;
@@ -142,14 +142,20 @@ router.post('/transactions/:id/match', requireModuleAccess('payments', 'write'),
         .where(and(eq(paymentTransactions.id, target.data.recordId), eq(paymentTransactions.organizationId, req.activeOrg!.id)))
         .limit(1);
       if (payment && ['PAYSTACK', 'MANUAL'].includes(payment.provider)) targetRow = { amountCents: payment.amountCents, currency: payment.currency, status: payment.status, provider: payment.provider };
-    } else {
+    } else if (target.data.type === 'EXPENSE') {
       const [expense] = await db.select().from(expenses)
         .where(and(eq(expenses.id, target.data.recordId), eq(expenses.organizationId, req.activeOrg!.id)))
         .limit(1);
       if (expense) targetRow = { amountCents: expense.amountCents, currency: expense.currency, paymentMethod: expense.paymentMethod };
+    } else {
+      const [payment] = await db.select({ amountCents: vendorBillPayments.amountCents, currency: vendorBillPayments.currency, paymentMethod: vendorBillPayments.paymentMethod })
+        .from(vendorBillPayments).innerJoin(vendorBills, and(
+          eq(vendorBillPayments.billId, vendorBills.id), eq(vendorBillPayments.organizationId, vendorBills.organizationId),
+        )).where(and(eq(vendorBillPayments.id, target.data.recordId), eq(vendorBillPayments.organizationId, req.activeOrg!.id), eq(vendorBills.organizationId, req.activeOrg!.id))).limit(1);
+      if (payment) targetRow = { amountCents: payment.amountCents, currency: payment.currency, paymentMethod: payment.paymentMethod };
     }
     if (!targetRow) {
-      res.status(404).json({ error: 'The selected payment or expense was not found in this workspace.' });
+      res.status(404).json({ error: 'The selected payment, expense, or supplier payment was not found in this workspace.' });
       return;
     }
     const bankMatch = { direction: bankRow.direction as 'CREDIT' | 'DEBIT', amountCents: bankRow.amountCents, currency: bankRow.currency };
@@ -158,14 +164,14 @@ router.post('/transactions/:id/match', requireModuleAccess('payments', 'write'),
       return;
     }
 
-    const sourceType = target.data.type === 'PAYMENT' ? (targetRow.provider === 'MANUAL' ? 'MANUAL_RECEIPT' : 'PAYSTACK_PAYMENT') : 'EXPENSE';
+    const sourceType = target.data.type === 'PAYMENT' ? (targetRow.provider === 'MANUAL' ? 'MANUAL_RECEIPT' : 'PAYSTACK_PAYMENT') : target.data.type === 'SUPPLIER_PAYMENT' ? 'VENDOR_BILL_PAYMENT' : 'EXPENSE';
     const [postedEntry] = await db.select().from(journalEntries).where(and(
       eq(journalEntries.organizationId, req.activeOrg!.id),
       eq(journalEntries.sourceType, sourceType),
       eq(journalEntries.sourceId, target.data.recordId),
     )).limit(1);
     if (!postedEntry) {
-      res.status(409).json({ error: 'Post this payment or expense to the General Ledger before reconciling it.' });
+      res.status(409).json({ error: 'Post this payment, expense, or supplier payment to the General Ledger before reconciling it.' });
       return;
     }
     const postedLines = await db.select({
