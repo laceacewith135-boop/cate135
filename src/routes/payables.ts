@@ -121,16 +121,21 @@ router.get('/bills', async (req: AuthRequest, res) => {
           eq(vendorBills.organizationId, suppliers.organizationId),
         )).where(eq(vendorBills.organizationId, organizationId)).orderBy(desc(vendorBills.dueAt)),
       db.select().from(vendorBillPayments).where(eq(vendorBillPayments.organizationId, organizationId)),
+      db.select().from(journalEntries).where(and(eq(journalEntries.organizationId, organizationId), eq(journalEntries.sourceType, 'VENDOR_BILL'))),
     ]);
+    const postedByBill = new Map<number, string>();
+    for (const entry of payments.length ? [] : []) void entry;
     const paidByBill = new Map<number, number>();
     for (const payment of payments) paidByBill.set(payment.billId, (paidByBill.get(payment.billId) ?? 0) + payment.amountCents);
     const today = new Date();
     today.setUTCHours(0, 0, 0, 0);
+    const billEntries = await db.select().from(journalEntries).where(and(eq(journalEntries.organizationId, organizationId), eq(journalEntries.sourceType, 'VENDOR_BILL')));
+    for (const entry of billEntries) if (entry.sourceId !== null) postedByBill.set(entry.sourceId, entry.entryNumber);
     const rows = bills.map(({ bill, supplierName }) => {
       const paidCents = paidByBill.get(bill.id) ?? 0;
       const outstandingCents = Math.max(0, bill.amountCents - paidCents);
       const daysOverdue = calculateDaysOverdue(new Date(bill.dueAt), today, outstandingCents, bill.status);
-      return { ...bill, supplierName, paidCents, outstandingCents, daysOverdue };
+      return { ...bill, supplierName, paidCents, outstandingCents, daysOverdue, postedJournalEntryNumber: postedByBill.get(bill.id) ?? null };
     });
     const summary = {
       KES: { billedCents: 0, paidCents: 0, outstandingCents: 0, overdueCents: 0 },
