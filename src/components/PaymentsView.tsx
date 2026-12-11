@@ -37,7 +37,7 @@ interface InvoiceRow {
 interface ExpenseRow {
   id: number; description: string; category: string; amountCents: number;
   currency: 'USD' | 'KES'; expenseDate: string; paymentMethod: string;
-  vendor: string; reference: string; notes: string;
+  vendor: string; reference: string; notes: string; postedJournalEntryNumber?: string | null;
 }
 
 interface ChartAccountRow { id: number; code: string; name: string; accountType: string; normalBalance: string; isActive: boolean; }
@@ -322,6 +322,16 @@ export function PaymentsView({ activeOrg, activeRole, onNotify }: PaymentsViewPr
       onNotify(err instanceof Error ? err.message : 'Could not save expense.', 'error');
     } finally {
       setExpenseSaving(false);
+    }
+  }
+
+  async function postExpenseToLedger(id: number) {
+    try {
+      const result = await apiRequest<{ entry: { entryNumber: string }; alreadyPosted: boolean }>('/api/accounting/journal-entries/post-expense/' + id, { method: 'POST' });
+      await Promise.all([loadExpenses(), loadAccounting()]);
+      onNotify(result.alreadyPosted ? 'This expense was already posted to the ledger.' : 'Expense posted to the general ledger as ' + result.entry.entryNumber + '.', 'success');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Could not post expense to the ledger.', 'error');
     }
   }
 
@@ -931,7 +941,7 @@ export function PaymentsView({ activeOrg, activeRole, onNotify }: PaymentsViewPr
             </form>
           )}
           {expensesLoading ? <div className="p-8 text-center text-xs text-slate-500">Loading expenses…</div> : expenses.length===0 ? <div className="p-10 text-center text-xs text-slate-500">No expenses recorded yet.</div> : (
-            <div className="overflow-x-auto"><table className="w-full text-left"><thead><tr className="bg-slate-50 text-[11px] text-slate-600"><th className="p-3">Date</th><th className="p-3">Description</th><th className="p-3">Category</th><th className="p-3">Vendor</th><th className="p-3">Amount</th><th className="p-3">Method</th>{canManage&&<th className="p-3">Actions</th>}</tr></thead><tbody className="divide-y divide-slate-100 text-xs">{expenses.map(exp=><tr key={exp.id}><td className="p-3 whitespace-nowrap">{formatDate(exp.expenseDate)}</td><td className="p-3 font-medium text-slate-900">{exp.description}</td><td className="p-3">{exp.category}</td><td className="p-3">{exp.vendor||'—'}</td><td className="p-3 font-semibold tabular-nums">{formatCurrency(exp.amountCents,exp.currency)}</td><td className="p-3">{exp.paymentMethod.replace('_',' ')}</td>{canManage&&<td className="p-3"><button type="button" onClick={()=>deleteExpense(exp.id)} className="text-red-600">Delete</button></td>}</tr>)}</tbody></table></div>
+            <div className="overflow-x-auto"><table className="w-full text-left"><thead><tr className="bg-slate-50 text-[11px] text-slate-600"><th className="p-3">Date</th><th className="p-3">Description</th><th className="p-3">Category</th><th className="p-3">Vendor</th><th className="p-3">Amount</th><th className="p-3">Method</th>{canManage&&<th className="p-3">Actions</th>}</tr></thead><tbody className="divide-y divide-slate-100 text-xs">{expenses.map(exp=><tr key={exp.id}><td className="p-3 whitespace-nowrap">{formatDate(exp.expenseDate)}</td><td className="p-3 font-medium text-slate-900">{exp.description}</td><td className="p-3">{exp.category}</td><td className="p-3">{exp.vendor||'—'}</td><td className="p-3 font-semibold tabular-nums">{formatCurrency(exp.amountCents,exp.currency)}</td><td className="p-3">{exp.paymentMethod.replace('_',' ')}</td>{canManage&&<td className="p-3 whitespace-nowrap">{exp.postedJournalEntryNumber ? <span className="text-emerald-700 font-medium">Posted · {exp.postedJournalEntryNumber}</span> : <><button type="button" onClick={()=>postExpenseToLedger(exp.id)} className="text-blue-700 font-medium mr-3">Post to ledger</button><button type="button" onClick={()=>deleteExpense(exp.id)} className="text-red-600">Delete</button></>}</td>}</tr>)}</tbody></table></div>
           )}
         </section>
       ) : tab === 'reconciliation' ? (
