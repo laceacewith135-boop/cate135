@@ -41,6 +41,8 @@ interface ReportPayload {
     dealsLostInRange: number;
     winRatePercent: number;
     financeByCurrency: Array<{ currency: 'USD' | 'KES'; revenueCents: number; expenseCents: number; netCents: number; mrrCents: number }>;
+    cashFlowByCurrencyMonth: Array<{ month: string; USD: { inflowCents: number; outflowCents: number; netCents: number }; KES: { inflowCents: number; outflowCents: number; netCents: number } }>;
+    reconciliationByCurrency: Array<{ currency: 'USD' | 'KES'; importedCount: number; matchedCount: number; unmatchedCount: number; ignoredCount: number; creditCents: number; debitCents: number; unmatchedCreditCents: number; unmatchedDebitCents: number }>;
     unclassifiedPaidInvoiceCount: number;
     unclassifiedPaidInvoiceCents: number;
     appointmentsInRange: number;
@@ -105,6 +107,7 @@ export function ReportsView({ activeOrg, onNotify }: ReportsViewProps) {
   const [range, setRange] = useState<RangeKey>('30d');
   const [loading, setLoading] = useState(true);
   const [exporting, setExporting] = useState(false);
+  const [exportingExcel, setExportingExcel] = useState(false);
   const [report, setReport] = useState<ReportPayload | null>(null);
 
   const loadReport = useCallback(
@@ -159,6 +162,35 @@ export function ReportsView({ activeOrg, onNotify }: ReportsViewProps) {
     }
   }
 
+  async function handleExportExcel() {
+    setExportingExcel(true);
+    try {
+      const token = getLocalSessionToken() || (await auth.currentUser?.getIdToken()) || '';
+      const orgId = getActiveOrganizationId();
+      const response = await fetch(`/api/reports/export.xls?range=${encodeURIComponent(range)}`, {
+        headers: {
+          Authorization: `Bearer ${token}`,
+          ...(orgId ? { 'X-Organization-Id': String(orgId) } : {}),
+        },
+      });
+      if (!response.ok) throw new Error(`Excel export failed with status ${response.status}`);
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${activeOrg.slug}-finance-report-${range}.xls`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      onNotify('Excel finance workbook exported.');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Could not export Excel report.', 'error');
+    } finally {
+      setExportingExcel(false);
+    }
+  }
+
   const maxIndustryContacts = Math.max(
     1,
     ...(report?.industryBreakdown.map((item) => item.contacts + item.businesses) ?? [1]),
@@ -191,6 +223,16 @@ export function ReportsView({ activeOrg, onNotify }: ReportsViewProps) {
             >
               <Printer className="w-3.5 h-3.5" />
               <span>Print</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleExportExcel}
+              disabled={exportingExcel || loading}
+              className="h-9 px-3.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-50 text-slate-700 text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>{exportingExcel ? 'Exporting...' : 'Excel Report'}</span>
             </button>
 
             <button
@@ -261,6 +303,42 @@ export function ReportsView({ activeOrg, onNotify }: ReportsViewProps) {
               detail={`${report.summary.appointmentsInRange} appts · ${report.summary.emailsSentTotal} campaign emails`}
             />
           </div>
+
+          <section className="bg-white border border-slate-200/90 rounded-xl overflow-hidden shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+            <div className="px-5 py-3.5 border-b border-slate-100">
+              <h2 className="text-sm font-semibold text-slate-900">Cash Movement &amp; Bank Reconciliation</h2>
+              <p className="text-[11px] text-slate-500 mt-1">Recorded paid invoices less recorded expenses, alongside imported bank statement activity. USD and KES remain separate.</p>
+            </div>
+            <div className="grid grid-cols-1 xl:grid-cols-2 divide-y xl:divide-y-0 xl:divide-x divide-slate-100">
+              <div className="p-4">
+                <h3 className="text-xs font-semibold text-slate-800 mb-3">Monthly recorded cash movement</h3>
+                {report.summary.cashFlowByCurrencyMonth.length === 0 ? <p className="text-xs text-slate-500 py-5">No paid invoices or recorded expenses in this period.</p> : (
+                  <div className="overflow-x-auto"><table className="w-full text-left text-xs">
+                    <thead><tr className="text-[10px] text-slate-500 border-b"><th className="py-2 pr-2">Month</th><th className="py-2 px-2">Currency</th><th className="py-2 px-2 text-right">In</th><th className="py-2 px-2 text-right">Out</th><th className="py-2 pl-2 text-right">Net</th></tr></thead>
+                    <tbody className="divide-y divide-slate-100">{report.summary.cashFlowByCurrencyMonth.flatMap(month => (['KES','USD'] as const).map(currency => {
+                      const row=month[currency];
+                      return <tr key={month.month+currency}><td className="py-2 pr-2 font-medium">{month.month}</td><td className="py-2 px-2">{currency}</td><td className="py-2 px-2 text-right tabular-nums">{formatCurrencyAmount(row.inflowCents,currency)}</td><td className="py-2 px-2 text-right tabular-nums">{formatCurrencyAmount(row.outflowCents,currency)}</td><td className={`py-2 pl-2 text-right tabular-nums font-semibold ${row.netCents<0?'text-rose-700':'text-emerald-700'}`}>{formatCurrencyAmount(row.netCents,currency)}</td></tr>;
+                    }))}</tbody>
+                  </table></div>
+                )}
+                <p className="text-[10px] text-slate-400 mt-3">Operational summary only; not a complete statutory cash-flow statement or accrual-basis profit and loss.</p>
+              </div>
+              <div className="p-4">
+                <h3 className="text-xs font-semibold text-slate-800 mb-3">Imported bank statement status</h3>
+                <div className="space-y-3">{report.summary.reconciliationByCurrency.map(row=>(
+                  <div key={row.currency} className="rounded-lg border border-slate-100 p-3">
+                    <div className="flex items-center justify-between"><span className="text-xs font-semibold text-slate-900">{row.currency}</span><span className="text-[10px] text-slate-500">{row.importedCount} imported lines</span></div>
+                    <div className="grid grid-cols-3 gap-2 mt-3 text-xs">
+                      <div><div className="text-[10px] text-slate-500">Matched</div><div className="font-semibold text-emerald-700">{row.matchedCount}</div></div>
+                      <div><div className="text-[10px] text-slate-500">Unmatched</div><div className="font-semibold text-amber-700">{row.unmatchedCount}</div></div>
+                      <div><div className="text-[10px] text-slate-500">Ignored</div><div className="font-semibold text-slate-600">{row.ignoredCount}</div></div>
+                    </div>
+                    <div className="text-[10px] text-slate-500 mt-2">Unmatched deposits: {formatCurrencyAmount(row.unmatchedCreditCents,row.currency)} · Withdrawals: {formatCurrencyAmount(row.unmatchedDebitCents,row.currency)}</div>
+                  </div>
+                ))}</div>
+              </div>
+            </div>
+          </section>
 
           {report.paidVsOrganic && (
             <section className="bg-white border border-slate-200/90 rounded-xl overflow-hidden shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
