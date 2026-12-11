@@ -494,7 +494,7 @@ const manualReceiptSchema = z.object({
   currency: z.enum(['KES', 'USD']),
   reference: z.string().trim().min(2).max(100),
   method: z.enum(['CASH', 'BANK_TRANSFER', 'CARD', 'MOBILE_MONEY']),
-  receivedAt: z.string().regex(/^\\d{4}-\\d{2}-\\d{2}$/),
+  receivedAt: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   notes: z.string().max(500).optional().default(''),
 });
 
