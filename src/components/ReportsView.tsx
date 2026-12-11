@@ -43,6 +43,7 @@ interface ReportPayload {
     financeByCurrency: Array<{ currency: 'USD' | 'KES'; revenueCents: number; expenseCents: number; netCents: number; mrrCents: number }>;
     cashFlowByCurrencyMonth: Array<{ month: string; USD: { inflowCents: number; outflowCents: number; netCents: number }; KES: { inflowCents: number; outflowCents: number; netCents: number } }>;
     reconciliationByCurrency: Array<{ currency: 'USD' | 'KES'; importedCount: number; matchedCount: number; unmatchedCount: number; ignoredCount: number; creditCents: number; debitCents: number; unmatchedCreditCents: number; unmatchedDebitCents: number }>;
+    expensesByCategory: Array<{ category: string; currency: 'USD' | 'KES'; amountCents: number; count: number }>;
     unclassifiedPaidInvoiceCount: number;
     unclassifiedPaidInvoiceCents: number;
     appointmentsInRange: number;
@@ -337,6 +338,14 @@ export function ReportsView({ activeOrg, onNotify }: ReportsViewProps) {
                   </div>
                 ))}</div>
               </div>
+            </div>
+            <div className="border-t border-slate-100 p-4">
+              <h3 className="text-xs font-semibold text-slate-800 mb-3">Expenses by category</h3>
+              {report.summary.expensesByCategory.length===0 ? <p className="text-xs text-slate-500">No recorded expenses in this period.</p> : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                  {report.summary.expensesByCategory.map(row=><div key={row.category+row.currency} className="flex items-center justify-between gap-2 rounded-lg bg-slate-50 px-3 py-2"><div><div className="text-xs font-medium text-slate-800">{row.category}</div><div className="text-[10px] text-slate-500">{row.count} transactions · {row.currency}</div></div><div className="text-xs font-semibold tabular-nums text-slate-900">{formatCurrencyAmount(row.amountCents,row.currency)}</div></div>)}
+                </div>
+              )}
             </div>
           </section>
 
