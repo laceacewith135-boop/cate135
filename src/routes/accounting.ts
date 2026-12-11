@@ -1143,6 +1143,8 @@ router.get('/receivables-aging', async (req: AuthRequest, res) => {
       db.select().from(paymentTransactions).where(and(eq(paymentTransactions.organizationId,organizationId),eq(paymentTransactions.status,'SUCCESS'))),
       db.select().from(journalEntries).where(and(eq(journalEntries.organizationId,organizationId),eq(journalEntries.sourceType,'INVOICE'))),
       db.select().from(journalEntries).where(and(eq(journalEntries.organizationId,organizationId),inArray(journalEntries.sourceType,['PAYSTACK_PAYMENT','MANUAL_RECEIPT']))),
+      db.select().from(creditNotes).where(eq(creditNotes.organizationId,organizationId)),
+      db.select().from(journalEntries).where(and(eq(journalEntries.organizationId,organizationId),eq(journalEntries.sourceType,'CREDIT_NOTE'))),
     ]);
     const paidByInvoice=new Map<number,number>();
     const currencyMismatchInvoiceIds=new Set<number>();
