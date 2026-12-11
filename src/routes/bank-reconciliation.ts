@@ -141,7 +141,7 @@ router.post('/transactions/:id/match', requireModuleAccess('payments', 'write'),
       const [payment] = await db.select().from(paymentTransactions)
         .where(and(eq(paymentTransactions.id, target.data.recordId), eq(paymentTransactions.organizationId, req.activeOrg!.id)))
         .limit(1);
-      if (payment) targetRow = { amountCents: payment.amountCents, currency: payment.currency, status: payment.status };
+      if (payment?.provider === 'PAYSTACK') targetRow = { amountCents: payment.amountCents, currency: payment.currency, status: payment.status };
     } else {
       const [expense] = await db.select().from(expenses)
         .where(and(eq(expenses.id, target.data.recordId), eq(expenses.organizationId, req.activeOrg!.id)))
