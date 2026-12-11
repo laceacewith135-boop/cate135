@@ -117,6 +117,14 @@ The existing application has a broad set of agency modules and is being improved
 - Arbitrary third-party sites cannot frame authenticated app pages.
 - All automated tests, build, and Windows smoke tests pass before merging to `main`.
 
+### P1 — Database migrations previously swallowed schema errors
+
+**File:** `src/db/index.ts`
+
+**Finding:** The initial schema creation loop and later schema/index upgrades ignored database errors. Startup could therefore continue after a failed migration and leave the local database only partly upgraded.
+
+**Branch change:** Migration statement failures now stop initialization and surface the failing statement context. The `ALTER TABLE` and index creation upgrades also propagate errors. The existing database directory is not deleted or replaced automatically.
+
 ## Verification statement
 
 - GitHub Actions dependency installation completed successfully on the Linux verification job.
