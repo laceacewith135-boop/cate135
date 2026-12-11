@@ -877,6 +877,17 @@ router.post('/manual-receipts', requireModuleAccess('payments', 'write'), requir
       return;
     }
     const created = await db.transaction(async (tx) => {
+      // Serialize receipt and credit-note balance changes against the same invoice row.
+      await tx.execute(sql`SELECT id FROM invoices WHERE id = ${invoice.id} AND organization_id = ${organizationId} FOR UPDATE`);
+      const lockedReceipts = await tx.select().from(paymentTransactions).where(and(
+        eq(paymentTransactions.organizationId, organizationId), eq(paymentTransactions.invoiceId, invoice.id), eq(paymentTransactions.status, 'SUCCESS'),
+      ));
+      const lockedValidation = validateManualReceipt({
+        amountCents: input.amountCents, currency: input.currency, invoiceAmountCents: invoice.amountCents,
+        alreadyReceivedCents: lockedReceipts.reduce((sum, receipt) => sum + receipt.amountCents, 0),
+        invoiceCurrency: invoice.currency, method: input.method,
+      });
+      if (!lockedValidation.valid) throw new Error('RECEIPT_VALIDATION:' + lockedValidation.error);
       const [receipt] = await tx.insert(paymentTransactions).values({
         organizationId,
         invoiceId: invoice.id,
@@ -915,14 +926,15 @@ router.post('/manual-receipts', requireModuleAccess('payments', 'write'), requir
         { organizationId, journalEntryId: numbered.id, accountId: receivable.id, description: 'Apply to invoice ' + invoice.invoiceNumber, debitCents: 0, creditCents: input.amountCents },
       ]).returning();
       await tx.update(invoices).set({
-        status: validation.invoiceStatus,
-        paidAt: validation.invoiceStatus === 'PAID' ? receivedAt : null,
+        status: lockedValidation.invoiceStatus,
+        paidAt: lockedValidation.invoiceStatus === 'PAID' ? receivedAt : null,
       }).where(and(eq(invoices.id, invoice.id), eq(invoices.organizationId, organizationId)));
-      return { receipt, entry: { ...numbered, lines }, remainingCents: validation.remainingCents, invoiceStatus: validation.invoiceStatus };
+      return { receipt, entry: { ...numbered, lines }, remainingCents: lockedValidation.remainingCents, invoiceStatus: lockedValidation.invoiceStatus };
     });
     res.status(201).json(created);
   } catch (error) {
     if (isClosedAccountingPeriodError(error)) { res.status(409).json({ error: 'The receipt date falls inside a closed accounting period. Reopen the period before recording it.' }); return; }
+    if (error instanceof Error && error.message.startsWith('RECEIPT_VALIDATION:')) { res.status(409).json({ error: error.message.slice('RECEIPT_VALIDATION:'.length) }); return; }
     if (error instanceof Error && error.message === 'RECEIPT_REFERENCE_CONFLICT') {
       res.status(409).json({ error: 'This receipt reference already exists. Use a unique receipt number.' });
       return;
