@@ -60,8 +60,8 @@ function parseStatementDate(raw: string): Date | null {
 }
 
 function parseMagnitude(raw: string): number | null {
-  const normalized = raw.replace(/[\\s,]/g, '');
-  if (!/^\\d+(?:\\.\\d{1,2})?$/.test(normalized)) return null;
+  const normalized = raw.replace(/[\s,]/g, '');
+  if (!/^\d+(?:\\.\d{1,2})?$/.test(normalized)) return null;
   const amountCents = Math.round(Number(normalized) * 100);
   if (!Number.isSafeInteger(amountCents) || amountCents < 0 || amountCents > 2_000_000_000) return null;
   return amountCents;
