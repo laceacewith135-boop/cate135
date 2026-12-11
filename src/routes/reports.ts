@@ -107,13 +107,6 @@ async function buildOrganizationReport(orgId: number, range: string) {
     .filter((d) => d.status === 'OPEN')
     .reduce((sum, d) => sum + d.valueCents, 0);
 
-  const paidRevenueInRangeCents = allInvoices
-    .filter((i) => i.status === 'PAID' && inRange(i.paidAt ?? i.createdAt))
-    .reduce((sum, i) => sum + i.amountCents, 0);
-  const mrrCents = allInvoices
-    .filter((i) => i.isRecurring && i.status === 'PAID')
-    .reduce((sum, i) => sum + i.amountCents, 0);
-
   const financeByCurrency = (['USD', 'KES'] as const).map((currency) => {
     const revenueCents = allInvoices
       .filter((i) => i.currency === currency && i.status === 'PAID' && inRange(i.paidAt ?? i.createdAt))
