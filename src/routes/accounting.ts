@@ -1159,7 +1159,14 @@ router.get('/receivables-aging', async (req: AuthRequest, res) => {
       if(!invoice.currency||payment.currency!==invoice.currency){currencyMismatchInvoiceIds.add(invoice.id);continue;}
       paidByInvoice.set(invoice.id,(paidByInvoice.get(invoice.id)??0)+payment.amountCents);
     }
-    const postedCreditIds=new Set(creditNoteEntries.filter(entry=>entry.sourceId!==null).map(entry=>entry.sourceId));\n    const creditsByInvoice=new Map<number,number>();\n    for(const note of postedCreditNotes){if(postedCreditIds.has(note.id))creditsByInvoice.set(note.invoiceId,(creditsByInvoice.get(note.invoiceId)??0)+note.amountCents);}\n    const postedByInvoice=new Map<number,string>();
+    const postedCreditIds = new Set(creditNoteEntries.filter(entry => entry.sourceId !== null).map(entry => entry.sourceId));
+    const creditsByInvoice = new Map<number, number>();
+    for (const note of postedCreditNotes) {
+      if (postedCreditIds.has(note.id) && note.currency === invoiceRows.find(row => row.invoice.id === note.invoiceId)?.invoice.currency) {
+        creditsByInvoice.set(note.invoiceId, (creditsByInvoice.get(note.invoiceId) ?? 0) + note.amountCents);
+      }
+    }
+    const postedByInvoice=new Map<number,string>();
     for(const entry of postedInvoices)if(entry.sourceId!==null)postedByInvoice.set(entry.sourceId,entry.entryNumber);
     const asOf=new Date();asOf.setUTCHours(0,0,0,0);
     const receivables=invoiceRows.filter(({invoice})=>!['DRAFT','VOID'].includes(invoice.status)).map(({invoice,businessName,contactFirstName,contactLastName})=>{
