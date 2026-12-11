@@ -1062,11 +1062,11 @@ router.get('/customer-statement', async (req: AuthRequest, res) => {
       return;
     }
     const invoiceIds = customerInvoices.map(row => row.id);
-    const [invoiceEntries, payments] = invoiceIds.length ? await Promise.all([
+    const [invoiceEntries, payments, customerCreditNotes] = invoiceIds.length ? await Promise.all([
       db.select().from(journalEntries).where(and(eq(journalEntries.organizationId, organizationId), eq(journalEntries.sourceType, 'INVOICE'), inArray(journalEntries.sourceId, invoiceIds))),
       db.select().from(paymentTransactions).where(and(eq(paymentTransactions.organizationId, organizationId), eq(paymentTransactions.status, 'SUCCESS'), inArray(paymentTransactions.invoiceId, invoiceIds))),
     ]) : [[], []];
-    const paymentIds = payments.map(row => row.id);
+    const paymentIds = payments.map(row => row.id);\n    const creditNoteIds = customerCreditNotes.map(row => row.id);
     const paymentEntries = paymentIds.length ? await db.select().from(journalEntries).where(and(
       eq(journalEntries.organizationId, organizationId),
       inArray(journalEntries.sourceType, ['PAYSTACK_PAYMENT', 'MANUAL_RECEIPT']),
@@ -1075,7 +1075,7 @@ router.get('/customer-statement', async (req: AuthRequest, res) => {
     const invoiceEntryById = new Map<number, string>();
     for (const entry of invoiceEntries) if (entry.sourceId !== null) invoiceEntryById.set(entry.sourceId, entry.entryNumber);
     const postedPaymentKeys = new Set(paymentEntries.filter(entry => entry.sourceId !== null).map(entry => entry.sourceType + ':' + entry.sourceId));
-    const lines: Array<{ date: string; type: 'INVOICE' | 'RECEIPT'; reference: string; description: string; currency: 'KES' | 'USD' | null; debitCents: number; creditCents: number; journalEntryNumber: string | null }> = [];
+    const lines: Array<{ date: string; type: 'INVOICE' | 'RECEIPT' | 'CREDIT_NOTE'; reference: string; description: string; currency: 'KES' | 'USD' | null; debitCents: number; creditCents: number; journalEntryNumber: string | null }> = [];
     for (const invoice of customerInvoices) {
       if (!invoiceEntryById.has(invoice.id)) continue;
       lines.push({ date: invoice.createdAt.toISOString().slice(0, 10), type: 'INVOICE', reference: invoice.invoiceNumber, description: invoice.title, currency: invoice.currency === 'KES' || invoice.currency === 'USD' ? invoice.currency : null, debitCents: invoice.amountCents, creditCents: 0, journalEntryNumber: invoiceEntryById.get(invoice.id) ?? null });
@@ -1093,6 +1093,13 @@ router.get('/customer-statement', async (req: AuthRequest, res) => {
       const journal = paymentEntries.find(entry => entry.sourceType === sourceType && entry.sourceId === payment.id);
       lines.push({ date: payment.createdAt.toISOString().slice(0, 10), type: 'RECEIPT', reference: payment.reference, description: 'Payment received for ' + invoice.invoiceNumber, currency: payment.currency === 'KES' || payment.currency === 'USD' ? payment.currency : null, debitCents: 0, creditCents: payment.amountCents, journalEntryNumber: journal?.entryNumber ?? null });
     }
+    const creditJournalById = new Map<number, string>();
+    for (const entry of creditNoteEntries) if (entry.sourceId !== null) creditJournalById.set(entry.sourceId, entry.entryNumber);
+    for (const note of customerCreditNotes) {
+      const journalNumber = creditJournalById.get(note.id);
+      if (!journalNumber) continue;
+      lines.push({ date: note.creditDate.toISOString().slice(0, 10), type: 'CREDIT_NOTE', reference: note.creditNoteNumber, description: note.reason, currency: note.currency === 'KES' || note.currency === 'USD' ? note.currency : null, debitCents: 0, creditCents: note.amountCents, journalEntryNumber: journalNumber });
+    }
     lines.sort((a, b) => a.date.localeCompare(b.date) || (a.type === b.type ? a.reference.localeCompare(b.reference) : a.type === 'INVOICE' ? -1 : 1));
     const running = { KES: 0, USD: 0 };
     const statementLines = lines.map(line => {
@@ -1105,13 +1112,13 @@ router.get('/customer-statement', async (req: AuthRequest, res) => {
       generatedAt: new Date().toISOString(),
       lines: statementLines,
       totals: {
-        KES: { invoicedCents: lines.filter(line => line.currency === 'KES').reduce((sum, line) => sum + line.debitCents, 0), receivedCents: lines.filter(line => line.currency === 'KES').reduce((sum, line) => sum + line.creditCents, 0), balanceCents: running.KES },
-        USD: { invoicedCents: lines.filter(line => line.currency === 'USD').reduce((sum, line) => sum + line.debitCents, 0), receivedCents: lines.filter(line => line.currency === 'USD').reduce((sum, line) => sum + line.creditCents, 0), balanceCents: running.USD },
+        KES: { invoicedCents: lines.filter(line => line.currency === 'KES').reduce((sum, line) => sum + line.debitCents, 0), receivedCents: lines.filter(line => line.currency === 'KES' && line.type === 'RECEIPT').reduce((sum, line) => sum + line.creditCents, 0), creditedCents: lines.filter(line => line.currency === 'KES' && line.type === 'CREDIT_NOTE').reduce((sum, line) => sum + line.creditCents, 0), balanceCents: running.KES },
+        USD: { invoicedCents: lines.filter(line => line.currency === 'USD').reduce((sum, line) => sum + line.debitCents, 0), receivedCents: lines.filter(line => line.currency === 'USD' && line.type === 'RECEIPT').reduce((sum, line) => sum + line.creditCents, 0), creditedCents: lines.filter(line => line.currency === 'USD' && line.type === 'CREDIT_NOTE').reduce((sum, line) => sum + line.creditCents, 0), balanceCents: running.USD },
       },
       excludedUnpostedPayments,
       excludedCurrencyMismatches,
       unclassifiedInvoices: customerInvoices.filter(invoice => invoiceEntryById.has(invoice.id) && !invoice.currency).length,
-      basis: 'posted-invoices-and-successful-matching-currency-payments',
+      basis: 'posted-invoices-successful-matching-currency-payments-and-posted-credit-notes',
     });
   } catch (error) {
     console.error('Build customer statement failed:', error);
@@ -1122,7 +1129,7 @@ router.get('/customer-statement', async (req: AuthRequest, res) => {
 router.get('/receivables-aging', async (req: AuthRequest, res) => {
   try {
     const organizationId=req.activeOrg!.id;
-    const [invoiceRows,successfulPayments,postedInvoices,postedPaymentEntries]=await Promise.all([
+    const [invoiceRows,successfulPayments,postedInvoices,postedPaymentEntries,postedCreditNotes,creditNoteEntries]=await Promise.all([
       db.select({
         invoice:invoices,
         businessName:businesses.name,
@@ -1149,14 +1156,14 @@ router.get('/receivables-aging', async (req: AuthRequest, res) => {
       if(!invoice.currency||payment.currency!==invoice.currency){currencyMismatchInvoiceIds.add(invoice.id);continue;}
       paidByInvoice.set(invoice.id,(paidByInvoice.get(invoice.id)??0)+payment.amountCents);
     }
-    const postedByInvoice=new Map<number,string>();
+    const postedCreditIds=new Set(creditNoteEntries.filter(entry=>entry.sourceId!==null).map(entry=>entry.sourceId));\n    const creditsByInvoice=new Map<number,number>();\n    for(const note of postedCreditNotes){if(postedCreditIds.has(note.id))creditsByInvoice.set(note.invoiceId,(creditsByInvoice.get(note.invoiceId)??0)+note.amountCents);}\n    const postedByInvoice=new Map<number,string>();
     for(const entry of postedInvoices)if(entry.sourceId!==null)postedByInvoice.set(entry.sourceId,entry.entryNumber);
     const asOf=new Date();asOf.setUTCHours(0,0,0,0);
     const receivables=invoiceRows.filter(({invoice})=>!['DRAFT','VOID'].includes(invoice.status)).map(({invoice,businessName,contactFirstName,contactLastName})=>{
       const row=calculateReceivableAging({
         invoiceId:invoice.id,invoiceNumber:invoice.invoiceNumber,title:invoice.title,
         customerName:businessName||[contactFirstName,contactLastName].filter(Boolean).join(' ')||'Unassigned customer',
-        amountCents:invoice.amountCents,paidCents:paidByInvoice.get(invoice.id)??0,
+        amountCents:invoice.amountCents,paidCents:paidByInvoice.get(invoice.id)??0,creditedCents:creditsByInvoice.get(invoice.id)??0,
         currency:invoice.currency,dueAt:invoice.dueAt,status:invoice.status,
         postedJournalEntryNumber:postedByInvoice.get(invoice.id)??null,
       },asOf);
