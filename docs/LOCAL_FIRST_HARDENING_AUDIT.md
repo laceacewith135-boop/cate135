@@ -125,6 +125,14 @@ The existing application has a broad set of agency modules and is being improved
 
 **Branch change:** Migration statement failures now stop initialization and surface the failing statement context. The `ALTER TABLE` and index creation upgrades also propagate errors. The existing database directory is not deleted or replaced automatically.
 
+### P1 — Stored AI model defaults still referenced the removed cloud provider
+
+**Files:** `src/db/schema.ts`, `src/db/index.ts`
+
+**Finding:** Three AI history tables still defaulted their model field to a legacy Gemini model name, despite the local-only Ollama runtime.
+
+**Branch change:** New schema defaults now use `qwen3:1.7b`; startup migration updates the defaults for existing PGlite databases. Existing historical records are not rewritten.
+
 ## Verification statement
 
 - GitHub Actions dependency installation completed successfully on the Linux verification job.
