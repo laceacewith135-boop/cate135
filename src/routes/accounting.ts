@@ -291,8 +291,12 @@ router.get('/trial-balance', async (req: AuthRequest, res) => {
 router.get('/financial-statements', async (req: AuthRequest, res) => {
   const fromValue = typeof req.query.from === 'string' ? req.query.from : '';
   const asOfValue = typeof req.query.asOf === 'string' ? req.query.asOf : '';
-  const fromDate = parseAsOf(fromValue);
+  const fromDate = /^\\d{4}-\\d{2}-\\d{2}$/.test(fromValue) ? new Date(fromValue + 'T00:00:00.000Z') : null;
   const asOf = parseAsOf(asOfValue);
+  if (fromDate && fromDate.toISOString().slice(0, 10) !== fromValue) {
+    res.status(400).json({ error: 'Provide a valid start date in YYYY-MM-DD format.' });
+    return;
+  }
   if (!fromDate || !asOf || fromDate > asOf) {
     res.status(400).json({ error: 'Provide valid dates: from=YYYY-MM-DD and asOf=YYYY-MM-DD, with from on or before asOf.' });
     return;
