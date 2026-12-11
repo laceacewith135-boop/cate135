@@ -113,20 +113,21 @@ async function buildOrganizationReport(orgId: number, range: string) {
 
   const financeByCurrency = (['USD', 'KES'] as const).map((currency) => {
     const revenueCents = allInvoices
-      .filter((i) => i.currency === currency && i.status === 'PAID' && inRange(i.paidAt ?? i.createdAt))
+      .filter((i) => i.currency === currency && i.status === 'PAID' && i.paidAt !== null && inRange(i.paidAt))
       .reduce((sum, i) => sum + i.amountCents, 0);
     const expenseCents = allExpenses
       .filter((e) => e.currency === currency && inRange(e.expenseDate))
       .reduce((sum, e) => sum + e.amountCents, 0);
     const mrrCents = allInvoices.filter((i) => i.currency === currency && i.isRecurring && i.status === 'PAID').reduce((sum, i) => sum + i.amountCents, 0);
-    return { currency, revenueCents, expenseCents, netCents: revenueCents - expenseCents, mrrCents };
+    const undatedPaidInvoices = allInvoices.filter((i) => i.currency === currency && i.status === 'PAID' && !i.paidAt);
+    return { currency, revenueCents, expenseCents, netCents: revenueCents - expenseCents, mrrCents, undatedPaidInvoiceCount: undatedPaidInvoices.length, undatedPaidInvoiceCents: undatedPaidInvoices.reduce((sum, i) => sum + i.amountCents, 0) };
   });
   // Operational summaries are deliberately separate from formal bank and accrual accounting.
   const cashFlowByCurrencyMonth = buildMonthlyRecordedCashMovement(allInvoices, allExpenses, start, end);
   const reconciliationByCurrency = summariseBankReconciliation(allBankStatementTransactions, start, end);
   const expensesByCategory = summariseExpensesByCategory(allExpenses, start, end);
   const unclassifiedInvoices = allInvoices.filter((i) => !i.currency);
-  const unclassifiedPaidInvoices = unclassifiedInvoices.filter((i) => i.status === 'PAID' && inRange(i.paidAt ?? i.createdAt));
+  const unclassifiedPaidInvoices = unclassifiedInvoices.filter((i) => i.status === 'PAID' && i.paidAt !== null && inRange(i.paidAt));
   const unclassifiedPaidInvoiceCount = unclassifiedPaidInvoices.length;
   const unclassifiedPaidInvoiceCents = unclassifiedPaidInvoices.reduce((sum, i) => sum + i.amountCents, 0);
 
