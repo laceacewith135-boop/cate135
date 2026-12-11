@@ -71,9 +71,17 @@ test('only exact same-currency credits match successful payments', () => {
   assert.equal(bankMatchIsCompatible(bank, { type: 'PAYMENT', amountCents: 50000, currency: 'USD', status: 'SUCCESS' }), false);
 });
 
+test('bank credits may reconcile only to paid invoices with exact amount and currency', () => {
+  const bank = { direction: 'CREDIT' as const, amountCents: 250000, currency: 'KES' };
+  assert.equal(bankMatchIsCompatible(bank, { type: 'INVOICE', amountCents: 250000, currency: 'KES', status: 'PAID' }), true);
+  assert.equal(bankMatchIsCompatible(bank, { type: 'INVOICE', amountCents: 250000, currency: 'KES', status: 'SENT' }), false);
+  assert.equal(bankMatchIsCompatible(bank, { type: 'INVOICE', amountCents: 250000, currency: 'USD', status: 'PAID' }), false);
+});
+
 test('only exact same-currency debits match expenses', () => {
   const bank = { direction: 'DEBIT' as const, amountCents: 9000, currency: 'USD' };
-  assert.equal(bankMatchIsCompatible(bank, { type: 'EXPENSE', amountCents: 9000, currency: 'USD' }), true);
-  assert.equal(bankMatchIsCompatible(bank, { type: 'EXPENSE', amountCents: 9000, currency: 'KES' }), false);
-  assert.equal(bankMatchIsCompatible({ ...bank, direction: 'CREDIT' }, { type: 'EXPENSE', amountCents: 9000, currency: 'USD' }), false);
+  assert.equal(bankMatchIsCompatible(bank, { type: 'EXPENSE', amountCents: 9000, currency: 'USD', paymentMethod: 'BANK_TRANSFER' }), true);
+  assert.equal(bankMatchIsCompatible(bank, { type: 'EXPENSE', amountCents: 9000, currency: 'USD', paymentMethod: 'CASH' }), false);
+  assert.equal(bankMatchIsCompatible(bank, { type: 'EXPENSE', amountCents: 9000, currency: 'KES', paymentMethod: 'BANK_TRANSFER' }), false);
+  assert.equal(bankMatchIsCompatible({ ...bank, direction: 'CREDIT' }, { type: 'EXPENSE', amountCents: 9000, currency: 'USD', paymentMethod: 'BANK_TRANSFER' }), false);
 });
