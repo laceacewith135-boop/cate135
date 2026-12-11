@@ -340,6 +340,7 @@ export const vendorBills = pgTable('vendor_bills', {
   supplierId: integer('supplier_id').references(() => suppliers.id, { onDelete: 'restrict' }).notNull(),
   billNumber: text('bill_number').notNull(),
   description: text('description').notNull(),
+  expenseCategory: text('expense_category').notNull().default('OTHER'),
   amountCents: integer('amount_cents').notNull(),
   currency: text('currency').notNull(),
   billDate: timestamp('bill_date').notNull(),
