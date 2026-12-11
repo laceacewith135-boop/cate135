@@ -21,7 +21,7 @@ test('parses common M-PESA style Paid In and Withdrawn statement columns', () =>
     'Completion Time,Details,Receipt No.,Paid In,Withdrawn,Balance',
     '11/12/2026 10:35:22,"Customer payment, invoice 10",ABC123,5000.00,0.00,15000.00',
     '11/12/2026 11:02:05,Office purchase,XYZ123,0.00,1250.50,13749.50',
-  ].join('\\n');
+  ].join('\n');
   const result = parseBankStatementCsv(csv, 'KES');
   assert.equal(result.errors.length, 0);
   assert.equal(result.rows.length, 2);
@@ -55,7 +55,7 @@ test('duplicate statement rows receive the same fingerprint', () => {
 });
 
 test('does not collapse identical same-day transactions without unique bank references', () => {
-  const csv = 'date,description,amount\\n2026-12-11,Cash deposit,100.00\\n2026-12-11,Cash deposit,100.00';
+  const csv = 'date,description,amount\n2026-12-11,Cash deposit,100.00\n2026-12-11,Cash deposit,100.00';
   const first = parseBankStatementCsv(csv, 'KES').rows;
   const second = parseBankStatementCsv(csv, 'KES').rows;
   assert.equal(first.length, 2);
