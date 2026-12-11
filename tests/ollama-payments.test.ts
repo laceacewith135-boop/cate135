@@ -58,4 +58,10 @@ test('validateOllamaBaseUrl allows standard local Ollama port 11434 and blocks S
 
   const embeddedCreds = await validateOllamaBaseUrl('https://user:pass@ollama.example.com');
   assert.equal(embeddedCreds.ok, false);
+
+  const remoteCloud = await validateOllamaBaseUrl('https://api.example.com/ollama');
+  assert.equal(remoteCloud.ok, false);
+
+  const remoteEnv = await validateOllamaBaseUrl('https://api.example.com/ollama', true);
+  assert.equal(remoteEnv.ok, false);
 });
