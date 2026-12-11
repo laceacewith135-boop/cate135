@@ -1169,27 +1169,28 @@ router.get('/customer-statement', async (req: AuthRequest, res) => {
       return;
     }
     const invoiceIds = customerInvoices.map(row => row.id);
-    const [invoiceEntries, payments, customerCreditNotes] = invoiceIds.length ? await Promise.all([
+    const [invoiceEntries, payments, customerCreditNotes, statementRefunds] = invoiceIds.length ? await Promise.all([
       db.select().from(journalEntries).where(and(eq(journalEntries.organizationId, organizationId), eq(journalEntries.sourceType, 'INVOICE'), inArray(journalEntries.sourceId, invoiceIds))),
       db.select().from(paymentTransactions).where(and(eq(paymentTransactions.organizationId, organizationId), eq(paymentTransactions.status, 'SUCCESS'), inArray(paymentTransactions.invoiceId, invoiceIds))),
       db.select().from(creditNotes).where(and(eq(creditNotes.organizationId, organizationId), inArray(creditNotes.invoiceId, invoiceIds))),
-    ]) : [[], [], []];
+      db.select().from(customerRefunds).where(and(eq(customerRefunds.organizationId, organizationId), inArray(customerRefunds.invoiceId, invoiceIds))),
+    ]) : [[], [], [], []];
     const paymentIds = payments.map(row => row.id);
     const creditNoteIds = customerCreditNotes.map(row => row.id);
+    const refundIds = statementRefunds.map(row => row.id);
     const paymentEntries = paymentIds.length ? await db.select().from(journalEntries).where(and(
-      eq(journalEntries.organizationId, organizationId),
-      inArray(journalEntries.sourceType, ['PAYSTACK_PAYMENT', 'MANUAL_RECEIPT']),
-      inArray(journalEntries.sourceId, paymentIds),
+      eq(journalEntries.organizationId, organizationId), inArray(journalEntries.sourceType, ['PAYSTACK_PAYMENT', 'MANUAL_RECEIPT']), inArray(journalEntries.sourceId, paymentIds),
     )) : [];
     const creditNoteEntries = creditNoteIds.length ? await db.select().from(journalEntries).where(and(
-      eq(journalEntries.organizationId, organizationId),
-      eq(journalEntries.sourceType, 'CREDIT_NOTE'),
-      inArray(journalEntries.sourceId, creditNoteIds),
+      eq(journalEntries.organizationId, organizationId), eq(journalEntries.sourceType, 'CREDIT_NOTE'), inArray(journalEntries.sourceId, creditNoteIds),
+    )) : [];
+    const refundEntries = refundIds.length ? await db.select().from(journalEntries).where(and(
+      eq(journalEntries.organizationId, organizationId), eq(journalEntries.sourceType, 'CUSTOMER_REFUND'), inArray(journalEntries.sourceId, refundIds),
     )) : [];
     const invoiceEntryById = new Map<number, string>();
     for (const entry of invoiceEntries) if (entry.sourceId !== null) invoiceEntryById.set(entry.sourceId, entry.entryNumber);
     const postedPaymentKeys = new Set(paymentEntries.filter(entry => entry.sourceId !== null).map(entry => entry.sourceType + ':' + entry.sourceId));
-    const lines: Array<{ date: string; type: 'INVOICE' | 'RECEIPT' | 'CREDIT_NOTE'; reference: string; description: string; currency: 'KES' | 'USD' | null; debitCents: number; creditCents: number; journalEntryNumber: string | null }> = [];
+    const lines: Array<{ date: string; type: 'INVOICE' | 'RECEIPT' | 'CREDIT_NOTE' | 'REFUND'; reference: string; description: string; currency: 'KES' | 'USD' | null; debitCents: number; creditCents: number; journalEntryNumber: string | null; creditNoteId?: number; refundCents?: number }> = [];
     for (const invoice of customerInvoices) {
       if (!invoiceEntryById.has(invoice.id)) continue;
       lines.push({ date: invoice.createdAt.toISOString().slice(0, 10), type: 'INVOICE', reference: invoice.invoiceNumber, description: invoice.title, currency: invoice.currency === 'KES' || invoice.currency === 'USD' ? invoice.currency : null, debitCents: invoice.amountCents, creditCents: 0, journalEntryNumber: invoiceEntryById.get(invoice.id) ?? null });
@@ -1212,7 +1213,14 @@ router.get('/customer-statement', async (req: AuthRequest, res) => {
     for (const note of customerCreditNotes) {
       const journalNumber = creditJournalById.get(note.id);
       if (!journalNumber) continue;
-      lines.push({ date: note.creditDate.toISOString().slice(0, 10), type: 'CREDIT_NOTE', reference: note.creditNoteNumber, description: note.reason, currency: note.currency === 'KES' || note.currency === 'USD' ? note.currency : null, debitCents: 0, creditCents: note.amountCents, journalEntryNumber: journalNumber });
+      lines.push({ date: note.creditDate.toISOString().slice(0, 10), type: 'CREDIT_NOTE', reference: note.creditNoteNumber, description: note.reason, currency: note.currency === 'KES' || note.currency === 'USD' ? note.currency : null, debitCents: 0, creditCents: note.amountCents, journalEntryNumber: journalNumber, creditNoteId: note.id });
+    }
+    const refundJournalById = new Map<number, string>();
+    for (const entry of refundEntries) if (entry.sourceId !== null) refundJournalById.set(entry.sourceId, entry.entryNumber);
+    for (const refund of statementRefunds) {
+      const journalNumber = refundJournalById.get(refund.id);
+      if (!journalNumber) continue;
+      lines.push({ date: refund.refundDate.toISOString().slice(0, 10), type: 'REFUND', reference: refund.refundNumber, description: refund.reason + ' · ' + refund.method, currency: refund.currency === 'KES' || refund.currency === 'USD' ? refund.currency : null, debitCents: 0, creditCents: 0, journalEntryNumber: journalNumber, refundCents: refund.amountCents });
     }
     lines.sort((a, b) => a.date.localeCompare(b.date) || (a.type === b.type ? a.reference.localeCompare(b.reference) : a.type === 'INVOICE' ? -1 : 1));
     const running = { KES: 0, USD: 0 };
