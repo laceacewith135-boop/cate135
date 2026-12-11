@@ -226,10 +226,11 @@ router.get('/ledger/:accountId', async (req: AuthRequest, res) => {
       .innerJoin(journalEntries, eq(journalEntryLines.journalEntryId, journalEntries.id))
       .where(and(...filters))
       .orderBy(asc(journalEntries.entryDate), asc(journalEntries.id));
-    let runningDebit = 0;
+    const runningByCurrency = new Map<string, number>();
     const ledger = rows.map(({ line, entry }) => {
-      runningDebit += line.debitCents - line.creditCents;
-      return { ...line, entryNumber: entry.entryNumber, entryDate: entry.entryDate, entryDescription: entry.description, reference: entry.reference, currency: entry.currency, runningDebitBalanceCents: runningDebit };
+      const running = (runningByCurrency.get(entry.currency) ?? 0) + line.debitCents - line.creditCents;
+      runningByCurrency.set(entry.currency, running);
+      return { ...line, entryNumber: entry.entryNumber, entryDate: entry.entryDate, entryDescription: entry.description, reference: entry.reference, currency: entry.currency, runningBalanceCents: running };
     });
     res.json({ account, ledger });
   } catch (error) {
