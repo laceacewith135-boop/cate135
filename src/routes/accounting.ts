@@ -1127,6 +1127,23 @@ router.post('/customer-refunds', requireModuleAccess('payments', 'write'), requi
   }
 });
 
+router.get('/customer-refunds', async (req: AuthRequest, res) => {
+  try {
+    const organizationId = req.activeOrg!.id;
+    const [refunds, entries] = await Promise.all([
+      db.select().from(customerRefunds).where(eq(customerRefunds.organizationId, organizationId)).orderBy(desc(customerRefunds.refundDate)),
+      db.select({ id: journalEntries.id, entryNumber: journalEntries.entryNumber, sourceId: journalEntries.sourceId })
+        .from(journalEntries).where(and(eq(journalEntries.organizationId, organizationId), eq(journalEntries.sourceType, 'CUSTOMER_REFUND'))),
+    ]);
+    const postedByRefund = new Map<number, string>();
+    for (const entry of entries) if (entry.sourceId !== null) postedByRefund.set(entry.sourceId, entry.entryNumber);
+    res.json({ refunds: refunds.map(refund => ({ ...refund, postedJournalEntryNumber: postedByRefund.get(refund.id) ?? null })) });
+  } catch (error) {
+    console.error('Load customer refund reconciliation candidates failed:', error);
+    res.status(500).json({ error: 'Could not load customer refund reconciliation candidates.' });
+  }
+});
+
 router.get('/customer-statement', async (req: AuthRequest, res) => {
   const businessId = typeof req.query.businessId === 'string' ? Number(req.query.businessId) : null;
   const contactId = typeof req.query.contactId === 'string' ? Number(req.query.contactId) : null;
