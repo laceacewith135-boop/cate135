@@ -180,6 +180,50 @@ export async function initDbSchema(): Promise<void> {
       CREATE UNIQUE INDEX IF NOT EXISTS idx_bank_statement_unique_ledger_match_v2 ON bank_statement_transactions (organization_id, match_type, matched_record_id) WHERE match_type IN ('PAYMENT', 'INVOICE', 'EXPENSE') AND matched_record_id IS NOT NULL;
     `);
 
+    // Organization-scoped double-entry general ledger. Posted journal lines are
+    // immutable through the API; database checks enforce valid account and line values.
+    await client.query(`
+      CREATE TABLE IF NOT EXISTS chart_of_accounts (
+        id SERIAL PRIMARY KEY,
+        organization_id INTEGER NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+        code TEXT NOT NULL,
+        name TEXT NOT NULL,
+        account_type TEXT NOT NULL CHECK (account_type IN ('ASSET', 'LIABILITY', 'EQUITY', 'REVENUE', 'EXPENSE')),
+        normal_balance TEXT NOT NULL CHECK (normal_balance IN ('DEBIT', 'CREDIT')),
+        is_system BOOLEAN NOT NULL DEFAULT TRUE,
+        is_active BOOLEAN NOT NULL DEFAULT TRUE,
+        created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMP NOT NULL DEFAULT NOW(),
+        UNIQUE (organization_id, code)
+      );
+      CREATE TABLE IF NOT EXISTS journal_entries (
+        id SERIAL PRIMARY KEY,
+        organization_id INTEGER NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+        entry_number TEXT NOT NULL,
+        entry_date TIMESTAMP NOT NULL,
+        description TEXT NOT NULL,
+        reference TEXT NOT NULL DEFAULT '',
+        currency TEXT NOT NULL CHECK (currency IN ('USD', 'KES')),
+        created_by_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+        created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+        UNIQUE (organization_id, entry_number)
+      );
+      CREATE TABLE IF NOT EXISTS journal_entry_lines (
+        id SERIAL PRIMARY KEY,
+        organization_id INTEGER NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+        journal_entry_id INTEGER NOT NULL REFERENCES journal_entries(id) ON DELETE CASCADE,
+        account_id INTEGER NOT NULL REFERENCES chart_of_accounts(id) ON DELETE RESTRICT,
+        description TEXT NOT NULL DEFAULT '',
+        debit_cents INTEGER NOT NULL DEFAULT 0,
+        credit_cents INTEGER NOT NULL DEFAULT 0,
+        created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+        CHECK ((debit_cents > 0 AND credit_cents = 0) OR (credit_cents > 0 AND debit_cents = 0))
+      );
+      CREATE INDEX IF NOT EXISTS idx_journal_entries_org_date ON journal_entries (organization_id, entry_date DESC);
+      CREATE INDEX IF NOT EXISTS idx_journal_lines_org_account ON journal_entry_lines (organization_id, account_id, journal_entry_id);
+      CREATE INDEX IF NOT EXISTS idx_journal_lines_entry ON journal_entry_lines (journal_entry_id);
+    `);
+
     // Align persisted defaults with the supported local-first Ollama model.
     // This also upgrades existing databases whose original defaults referenced Gemini.
     await client.query(`
