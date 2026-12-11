@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, ne } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, ne } from 'drizzle-orm';
 import { Router } from 'express';
 import { z } from 'zod';
 import { db } from '../db/index.ts';
@@ -7,6 +7,7 @@ import {
   contacts,
   integrations,
   invoices,
+  journalEntries,
   notifications,
   paymentTransactions,
   servicePackages,
@@ -335,6 +336,14 @@ router.get('/', requireAuth, requireOrganization, async (req: AuthRequest, res) 
       paystackCfg['publicKey'] || process.env['PAYSTACK_PUBLIC_KEY'] || '',
     );
 
+    const postedJournals = await db.select({ sourceType: journalEntries.sourceType, sourceId: journalEntries.sourceId, entryNumber: journalEntries.entryNumber })
+      .from(journalEntries).where(and(
+        eq(journalEntries.organizationId, orgId),
+        inArray(journalEntries.sourceType, ['INVOICE', 'PAYSTACK_PAYMENT']),
+      ));
+    const invoiceJournalNumbers = new Map(postedJournals.filter((row) => row.sourceType === 'INVOICE' && row.sourceId !== null).map((row) => [row.sourceId!, row.entryNumber] as const));
+    const paymentJournalNumbers = new Map(postedJournals.filter((row) => row.sourceType === 'PAYSTACK_PAYMENT' && row.sourceId !== null).map((row) => [row.sourceId!, row.entryNumber] as const));
+
     const successfulTxs = allTransactions.filter((t) => t.status === 'SUCCESS');
     const pendingTxs = allTransactions.filter((t) => t.status === 'PENDING');
     const failedTxs = allTransactions.filter((t) => t.status === 'FAILED');
@@ -356,11 +365,12 @@ router.get('/', requireAuth, requireOrganization, async (req: AuthRequest, res) 
         ...inv,
         businessName: inv.businessId ? bizMap.get(inv.businessId) ?? null : null,
         contactName: inv.contactId ? contactMap.get(inv.contactId) ?? null : null,
+        postedJournalEntryNumber: invoiceJournalNumbers.get(inv.id) ?? null,
       })),
       packages: allPackages,
       businesses: orgBusinesses,
       contacts: orgContacts,
-      transactions: allTransactions,
+      transactions: allTransactions.map((tx) => ({ ...tx, postedJournalEntryNumber: paymentJournalNumbers.get(tx.id) ?? null })),
       stripeConnected: Boolean(process.env['STRIPE_SECRET_KEY']),
       paystack: {
         connected: paystackConnected,
@@ -771,6 +781,14 @@ router.patch(
         return;
       }
 
+      const [postedInvoice] = await db.select({ id: journalEntries.id }).from(journalEntries).where(and(
+        eq(journalEntries.organizationId, orgId), eq(journalEntries.sourceType, 'INVOICE'), eq(journalEntries.sourceId, id),
+      )).limit(1);
+      if (postedInvoice) {
+        res.status(409).json({ error: 'This invoice has been posted to the general ledger and is locked. Use a correcting journal entry for accounting changes.' });
+        return;
+      }
+
       const d = parsed.data;
       const nextStatus = d.status ?? existing.status;
       const nextPaidAt =
@@ -823,6 +841,20 @@ router.delete(
     }
 
     try {
+      const [postedInvoice] = await db.select({ id: journalEntries.id }).from(journalEntries).where(and(
+        eq(journalEntries.organizationId, req.activeOrg!.id), eq(journalEntries.sourceType, 'INVOICE'), eq(journalEntries.sourceId, id),
+      )).limit(1);
+      if (postedInvoice) {
+        res.status(409).json({ error: 'This invoice has been posted to the general ledger and cannot be deleted.' });
+        return;
+      }
+      const [linkedPayment] = await db.select({ id: paymentTransactions.id }).from(paymentTransactions).where(and(
+        eq(paymentTransactions.organizationId, req.activeOrg!.id), eq(paymentTransactions.invoiceId, id),
+      )).limit(1);
+      if (linkedPayment) {
+        res.status(409).json({ error: 'This invoice has payment transaction history and cannot be deleted.' });
+        return;
+      }
       const deleted = await db
         .delete(invoices)
         .where(and(eq(invoices.id, id), eq(invoices.organizationId, req.activeOrg!.id)))
