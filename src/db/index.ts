@@ -113,6 +113,14 @@ export async function initDbSchema(): Promise<void> {
         ADD COLUMN IF NOT EXISTS chatbot_config jsonb NOT NULL DEFAULT '{}'::jsonb;
     `);
 
+    // Align persisted defaults with the supported local-first Ollama model.
+    // This also upgrades existing databases whose original defaults referenced Gemini.
+    await client.query(`
+      ALTER TABLE ai_conversations ALTER COLUMN model SET DEFAULT 'qwen3:1.7b';
+      ALTER TABLE ai_messages ALTER COLUMN model SET DEFAULT 'qwen3:1.7b';
+      ALTER TABLE ai_runs ALTER COLUMN model SET DEFAULT 'qwen3:1.7b';
+    `);
+
     // Ensure multi-tenant and lookup indexes exist on both PGlite and PostgreSQL
     await client.query(`
       CREATE INDEX IF NOT EXISTS idx_sessions_user_expires ON sessions (user_id, expires_at);
