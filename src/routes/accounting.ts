@@ -268,6 +268,10 @@ router.post('/journal-entries/:entryId/reverse', requireModuleAccess('payments',
       res.status(409).json({ error: 'A reversal entry cannot itself be reversed. Post a correcting journal instead.' });
       return;
     }
+    if (original.sourceType) {
+      res.status(409).json({ error: 'This journal was generated from a payment, invoice or expense. Reverse or correct the source transaction through its own workflow so the operational records stay aligned.' });
+      return;
+    }
     const [existingReversal] = await db.select().from(journalEntries).where(and(
       eq(journalEntries.organizationId, organizationId),
       eq(journalEntries.reversalOfId, original.id),
