@@ -201,9 +201,9 @@ export function SettingsView({
 
   function openIntegrationModal(item: IntegrationItem) {
     setEditingIntegration(item);
-    setEndpointInput(String(item.config['endpoint'] || (item.providerKey === 'ai_assistant' ? 'https://generativelanguage.googleapis.com' : '')));
+    setEndpointInput(String(item.config['endpoint'] || (item.providerKey === 'ai_assistant' ? 'http://127.0.0.1:11434' : '')));
     setModelInput(
-      String(item.config['model'] || item.selectedModel || item.defaultModel || 'gemini-4-hydrogen'),
+      String(item.config['model'] || item.selectedModel || item.defaultModel || 'qwen3:1.7b'),
     );
     setSenderEmailInput(String(item.config['senderEmail'] || ''));
   }
@@ -925,7 +925,7 @@ export function SettingsView({
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">
                   {editingIntegration.providerKey === 'ai_assistant'
-                    ? 'Gemini API Endpoint (Default: Google Cloud / AI Studio)'
+                    ? 'Local Ollama Endpoint (default: this computer)'
                     : 'Host / Webhook URL (Non-Secret)'}
                 </label>
                 <input
@@ -934,7 +934,7 @@ export function SettingsView({
                   onChange={(e) => setEndpointInput(e.target.value)}
                   placeholder={
                     editingIntegration.providerKey === 'ai_assistant'
-                      ? 'https://generativelanguage.googleapis.com'
+                      ? 'http://127.0.0.1:11434'
                       : 'http://localhost:1025 or http://localhost:5678'
                   }
                   className="w-full px-3.5 py-2 rounded-lg border border-slate-300 text-sm"
@@ -943,14 +943,14 @@ export function SettingsView({
               {editingIntegration.providerKey === 'ai_assistant' ? (
                 <div>
                   <label className="block text-xs font-medium text-slate-700 mb-1">
-                    Gemini Model Selection (Recommended: gemini-4-hydrogen)
+                    Local Ollama Model (example: qwen3:1.7b)
                   </label>
                   <input
                     type="text"
                     required
                     value={modelInput}
                     onChange={(e) => setModelInput(e.target.value)}
-                    placeholder="gemini-4-hydrogen"
+                    placeholder="qwen3:1.7b"
                     className="w-full px-3.5 py-2 rounded-lg border border-slate-300 text-sm font-mono"
                   />
                 </div>
