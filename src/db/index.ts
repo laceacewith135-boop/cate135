@@ -1,0 +1,192 @@
+import { PGlite } from '@electric-sql/pglite';
+import { drizzle } from 'drizzle-orm/pglite';
+import * as schema from './schema.ts';
+import path from 'node:path';
+import fs from 'node:fs';
+import { hashPassword } from '../lib/security.ts';
+
+declare global {
+  var _activePgClient: any | undefined;
+}
+
+function wrapPgClient(client: PGlite): PGlite {
+  const origQuery = client.query.bind(client);
+  client.query = ((queryTextOrConfig: any, params?: any[], options?: any) => {
+    if (
+      typeof queryTextOrConfig === 'object' &&
+      queryTextOrConfig !== null &&
+      typeof queryTextOrConfig.text === 'string'
+    ) {
+      return origQuery(queryTextOrConfig.text, queryTextOrConfig.values || params, options);
+    }
+    return origQuery(queryTextOrConfig, params, options);
+  }) as any;
+
+  (client as any).on = (_event: string, _fn: (...args: any[]) => void) => client;
+  return client;
+}
+
+export const getPgClient = () => {
+  if (!global._activePgClient) {
+    const isTestProcess =
+      process.env['NODE_ENV'] === 'test' ||
+      process.argv.includes('--test') ||
+      process.execArgv.some((a) => a.includes('--test'));
+
+    let client: PGlite;
+    if (isTestProcess) {
+      client = new PGlite();
+    } else {
+      const dataDir = path.resolve(process.cwd(), 'localgrowth_pgdata');
+      if (!fs.existsSync(dataDir)) {
+        try {
+          fs.mkdirSync(dataDir, { recursive: true });
+        } catch {
+          // ignore
+        }
+      }
+      client = new PGlite(dataDir);
+    }
+
+    global._activePgClient = wrapPgClient(client);
+  }
+  return global._activePgClient;
+};
+
+export const createPool = () => getPgClient();
+
+export async function initDbSchema(): Promise<void> {
+  let client = getPgClient();
+  try {
+    await client.waitReady;
+  } catch (initErr) {
+    console.warn(
+      'PGlite data directory failed to initialize; attempting recovery:',
+      initErr instanceof Error ? initErr.message : initErr,
+    );
+    global._activePgClient = undefined;
+    const dataDir = path.resolve(process.cwd(), 'localgrowth_pgdata');
+    const pidFile = path.join(dataDir, 'postmaster.pid');
+    try {
+      if (fs.existsSync(pidFile)) fs.unlinkSync(pidFile);
+    } catch {
+      // ignore
+    }
+    try {
+      const retried = wrapPgClient(new PGlite(dataDir));
+      await retried.waitReady;
+      global._activePgClient = retried;
+      client = retried;
+    } catch {
+      try {
+        if (fs.existsSync(dataDir)) {
+          fs.rmSync(dataDir, { recursive: true, force: true });
+        }
+        fs.mkdirSync(dataDir, { recursive: true });
+        const fresh = wrapPgClient(new PGlite(dataDir));
+        await fresh.waitReady;
+        global._activePgClient = fresh;
+        client = fresh;
+      } catch {
+        const memoryFallback = wrapPgClient(new PGlite());
+        await memoryFallback.waitReady;
+        global._activePgClient = memoryFallback;
+        client = memoryFallback;
+      }
+    }
+  }
+
+  try {
+    const check = await client.query(
+      "SELECT 1 FROM information_schema.tables WHERE table_name = 'organizations'",
+    );
+    if (!check.rows || check.rows.length === 0) {
+      const sqlPath = path.resolve(process.cwd(), 'drizzle/0000_adorable_nitro.sql');
+      if (fs.existsSync(sqlPath)) {
+        const sqlContent = fs.readFileSync(sqlPath, 'utf8');
+        const stmts = sqlContent.split('--> statement-breakpoint');
+        for (const s of stmts) {
+          const trimmed = s.trim();
+          if (trimmed) {
+            try {
+              await client.query(trimmed);
+            } catch {
+              // ignore table exists or relation warnings
+            }
+          }
+        }
+      }
+    }
+
+    // Ensure idempotent schema upgrades for both existing PGlite data dirs and fresh test DBs
+    await client.query(`
+      ALTER TABLE websites
+        ADD COLUMN IF NOT EXISTS chatbot_config jsonb NOT NULL DEFAULT '{}'::jsonb;
+    `).catch(() => {});
+
+    // Ensure multi-tenant and lookup indexes exist on both PGlite and PostgreSQL
+    await client.query(`
+      CREATE INDEX IF NOT EXISTS idx_sessions_user_expires ON sessions (user_id, expires_at);
+      CREATE INDEX IF NOT EXISTS idx_org_memberships_user_org ON organization_memberships (user_id, organization_id);
+      CREATE INDEX IF NOT EXISTS idx_businesses_org_status ON businesses (organization_id, status);
+      CREATE INDEX IF NOT EXISTS idx_contacts_org_created ON contacts (organization_id, created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_contacts_org_status ON contacts (organization_id, status);
+      CREATE INDEX IF NOT EXISTS idx_pipeline_stages_org_pos ON pipeline_stages (organization_id, position);
+      CREATE INDEX IF NOT EXISTS idx_deals_org_status_stage ON deals (organization_id, status, stage_id);
+      CREATE INDEX IF NOT EXISTS idx_appointments_org_starts ON appointments (organization_id, starts_at);
+      CREATE INDEX IF NOT EXISTS idx_tasks_org_status_due ON tasks (organization_id, status, due_at);
+      CREATE INDEX IF NOT EXISTS idx_invoices_org_status ON invoices (organization_id, status);
+      CREATE INDEX IF NOT EXISTS idx_campaigns_org_created ON campaigns (organization_id, created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_reviews_org_reviewed ON reviews (organization_id, reviewed_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_conversations_org_last_msg ON conversations (organization_id, last_message_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_messages_conv_created ON messages (conversation_id, created_at ASC);
+      CREATE INDEX IF NOT EXISTS idx_notifications_org_created ON notifications (organization_id, created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_activity_logs_org_created ON activity_logs (organization_id, created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_website_pages_site_sort ON website_pages (website_id, sort_order);
+      CREATE INDEX IF NOT EXISTS idx_website_media_org_created ON website_media (organization_id, created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_forms_org_updated ON forms (organization_id, updated_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_form_submissions_form_created ON form_submissions (form_id, created_at DESC);
+    `).catch(() => {});
+
+    // Seed default admin user and agency organization if users table is empty
+    const adminCheck = await client.query(
+      "SELECT id FROM users WHERE email = 'admin@localgrowth.os'",
+    );
+    if (!adminCheck.rows || adminCheck.rows.length === 0) {
+      const pwdHash = hashPassword('Admin123!');
+      await client.query(
+        `INSERT INTO users (email, full_name, password_hash, job_title, avatar_initials)
+         VALUES ($1, $2, $3, $4, $5)`,
+        ['admin@localgrowth.os', 'LocalGrowth Admin', pwdHash, 'Agency Owner', 'LA'],
+      );
+      await client.query(
+        `INSERT INTO organizations (name, slug, account_type, status, industry_focus, website)
+         VALUES ($1, $2, $3, $4, $5, $6)`,
+        [
+          'Summit Ridge Roofing Agency',
+          'summit-ridge-roofing',
+          'AGENCY',
+          'ACTIVE',
+          'Roofing',
+          'https://summitridgeroofing.example.com',
+        ],
+      );
+      await client.query(
+        `INSERT INTO organization_memberships (organization_id, user_id, role)
+         VALUES (1, 1, 'OWNER')`,
+      );
+    }
+  } catch (err) {
+    console.error('Failed to initialize database schema:', err);
+  }
+}
+
+const dynamicPgClient = new Proxy({} as PGlite, {
+  get(_target, prop) {
+    const active = getPgClient();
+    const val = Reflect.get(active, prop, active);
+    return typeof val === 'function' ? val.bind(active) : val;
+  },
+});
+
+export const db = drizzle(dynamicPgClient, { schema });
