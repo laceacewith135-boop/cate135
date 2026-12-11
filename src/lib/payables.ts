@@ -29,3 +29,10 @@ export function calculateDaysOverdue(dueAt: Date, asOf: Date, outstandingCents: 
   today.setUTCHours(0, 0, 0, 0);
   return due < today ? Math.floor((today.getTime() - due.getTime()) / 86_400_000) : 0;
 }
+
+const BILL_EXPENSE_CODES: Record<string,string> = {
+ ADVERTISING:'5000', SOFTWARE:'5100', PAYROLL:'5200', CONTRACTORS:'5300',
+ TRAVEL:'5400', OFFICE:'5500', EQUIPMENT:'5600', TAXES:'5700', FEES:'5800', OTHER:'5900',
+};
+export function getVendorBillExpenseCode(category:string):string { return BILL_EXPENSE_CODES[category] ?? '5900'; }
+export function getVendorBillPaymentAccountCode(method:string):string { return method === 'CASH' ? '1000' : '1010'; }
