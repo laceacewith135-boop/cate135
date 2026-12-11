@@ -36,3 +36,56 @@ jobs:
 
       - name: Build frontend
         run: npm run build
+
+  windows-smoke:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Parse PowerShell scripts
+        shell: pwsh
+        run: |
+          $scripts = Get-ChildItem -Path . -Filter '*.ps1' -Recurse
+          if (-not $scripts) { throw 'No PowerShell scripts were found.' }
+          foreach ($script in $scripts) {
+            $tokens = $null
+            $errors = $null
+            [System.Management.Automation.Language.Parser]::ParseFile(
+              $script.FullName, [ref]$tokens, [ref]$errors
+            ) | Out-Null
+            if ($errors.Count -gt 0) {
+              $errors | ForEach-Object { Write-Error "$($script.FullName): $_" }
+              throw "PowerShell syntax check failed for $($script.Name)."
+            }
+            Write-Host "PASS: $($script.Name)"
+          }
+
+      - name: Exercise database backup and restore scripts
+        shell: pwsh
+        run: |
+          $testRoot = Join-Path $env:RUNNER_TEMP 'localgrowth-backup-smoke'
+          New-Item -ItemType Directory -Path $testRoot -Force | Out-Null
+          Copy-Item './backup.ps1' $testRoot
+          Copy-Item './restore.ps1' $testRoot
+          $dataDir = Join-Path $testRoot 'localgrowth_pgdata'
+          New-Item -ItemType Directory -Path $dataDir -Force | Out-Null
+          Set-Content -Path (Join-Path $dataDir 'smoke-test.txt') -Value 'original-data'
+          Push-Location $testRoot
+          try {
+            ./backup.ps1
+            $archive = Get-ChildItem './backups/*.zip' | Select-Object -First 1
+            if (-not $archive) { throw 'Backup archive was not created.' }
+            Set-Content -Path (Join-Path $dataDir 'smoke-test.txt') -Value 'changed-data'
+            function Read-Host { param([string]$Prompt) return 'RESTORE' }
+            ./restore.ps1 -BackupFile $archive.FullName
+            $restored = Get-Content (Join-Path $dataDir 'smoke-test.txt') -Raw
+            if ($restored.Trim() -ne 'original-data') { throw 'Restored data did not match the backup.' }
+            if (-not (Get-ChildItem './backups/pre-restore-*' -Directory)) {
+              throw 'Pre-restore safety copy was not created.'
+            }
+            Write-Host 'PASS: backup archive and restore round-trip'
+          } finally {
+            Pop-Location
+          }
