@@ -57,13 +57,6 @@ export async function validateOllamaBaseUrl(
     return { ok: false, error: 'Local Ollama URL is required.' };
   }
 
-  if (
-    trimmed === DEFAULT_OLLAMA_BASE_URL ||
-    trimmed === 'https://cloud.localgrowth.internal/zero-token-engine'
-  ) {
-    return { ok: true, baseUrl: DEFAULT_OLLAMA_BASE_URL };
-  }
-
   let parsed: URL;
   try {
     parsed = new URL(trimmed);
