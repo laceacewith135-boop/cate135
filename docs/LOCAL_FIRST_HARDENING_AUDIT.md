@@ -213,3 +213,14 @@ The existing application has a broad set of agency modules and is being improved
 **Not complete:** This is the backend foundation only. No expense-management screen has been connected yet. No P&L/cash-flow statement is claimed. Existing invoices still lack a currency column, so payment currency must be fixed separately before mixed-currency financial statements can be trusted.
 
 **Verification required:** TypeScript/lint/build, fresh and existing PGlite migration, CRUD API tests, cross-organization ID access tests, and UI integration.
+
+
+### Finance implementation — expense ledger UI connected
+
+**File:** `src/components/PaymentsView.tsx`
+
+**Implemented:** Added an Expenses tab to the existing Payments & Invoices workspace. Authorized managers can record expenses with description, category, amount, currency (USD/KES), date, payment method, vendor, reference and notes. The screen loads organization-scoped expense records and displays the original currency for each amount. Managers can delete records; ordinary users can view the ledger if their module permission allows it.
+
+**Important limitations:** Editing expenses is supported by the API but not yet exposed in the UI. Receipt attachments, approval workflows, exports, period summaries, profit-and-loss and cash-flow statements are not yet implemented. The expense reference is intentionally not unique because blank references are valid and can repeat.
+
+**Verification:** UI and API code committed. GitHub Actions runs are still queued, so TypeScript, build, database migration and browser interaction have not yet been verified.
