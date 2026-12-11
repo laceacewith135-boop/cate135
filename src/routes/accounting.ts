@@ -1086,11 +1086,11 @@ router.post('/customer-refunds', requireModuleAccess('payments', 'write'), requi
       )).limit(1);
       if (duplicate) throw new Error('REFUND_NUMBER_CONFLICT');
       const accounts = await tx.select().from(chartOfAccounts).where(and(
-        eq(chartOfAccounts.organizationId, organizationId), inArray(chartOfAccounts.code, ['1000', '1010', '4000']), eq(chartOfAccounts.isActive, true),
+        eq(chartOfAccounts.organizationId, organizationId), inArray(chartOfAccounts.code, ['1000', '1010', '1100']), eq(chartOfAccounts.isActive, true),
       ));
-      const revenue = accounts.find(account => account.code === '4000');
+      const receivable = accounts.find(account => account.code === '1100');
       const cashOrBank = accounts.find(account => account.code === (input.method === 'CASH' ? '1000' : '1010'));
-      if (!revenue || !cashOrBank) throw new Error('REFUND_POSTING_ACCOUNT_UNAVAILABLE');
+      if (!receivable || !cashOrBank) throw new Error('REFUND_POSTING_ACCOUNT_UNAVAILABLE');
       const [refund] = await tx.insert(customerRefunds).values({
         organizationId, invoiceId: invoice.id, creditNoteId: freshNote.id,
         refundNumber: input.refundNumber, reason: input.reason, amountCents: input.amountCents,
@@ -1110,7 +1110,7 @@ router.post('/customer-refunds', requireModuleAccess('payments', 'write'), requi
         eq(journalEntries.id, entry.id), eq(journalEntries.organizationId, organizationId),
       )).returning();
       const lines = await tx.insert(journalEntryLines).values([
-        { organizationId, journalEntryId: numbered.id, accountId: revenue.id, description: 'Customer refund ' + input.refundNumber, debitCents: input.amountCents, creditCents: 0 },
+        { organizationId, journalEntryId: numbered.id, accountId: receivable.id, description: 'Settle customer credit balance for refund ' + input.refundNumber, debitCents: input.amountCents, creditCents: 0 },
         { organizationId, journalEntryId: numbered.id, accountId: cashOrBank.id, description: input.method + ' refund paid to customer', debitCents: 0, creditCents: input.amountCents },
       ]).returning();
       return { refund, journalEntry: { ...numbered, lines }, remainingCreditNoteRefundCents: validation.remainingCreditNoteRefundCents, remainingCustomerRefundCapacityCents: validation.remainingCustomerRefundCapacityCents };
@@ -1121,7 +1121,7 @@ router.post('/customer-refunds', requireModuleAccess('payments', 'write'), requi
     if (error instanceof Error && error.message.startsWith('REFUND_VALIDATION:')) { res.status(409).json({ error: error.message.slice('REFUND_VALIDATION:'.length) }); return; }
     if (error instanceof Error && error.message === 'REFUND_CREDIT_NOTE_NOT_POSTED') { res.status(409).json({ error: 'The credit note must be posted to the ledger before recording a refund.' }); return; }
     if (error instanceof Error && error.message === 'REFUND_NUMBER_CONFLICT') { res.status(409).json({ error: 'That refund number already exists in this workspace.' }); return; }
-    if (error instanceof Error && error.message === 'REFUND_POSTING_ACCOUNT_UNAVAILABLE') { res.status(409).json({ error: 'The Service Revenue or cash/bank account is unavailable or inactive.' }); return; }
+    if (error instanceof Error && error.message === 'REFUND_POSTING_ACCOUNT_UNAVAILABLE') { res.status(409).json({ error: 'Accounts Receivable or cash/bank account is unavailable or inactive.' }); return; }
     console.error('Record customer refund failed:', error);
     res.status(500).json({ error: 'Could not record this refund. No partial refund or journal was saved.' });
   }
