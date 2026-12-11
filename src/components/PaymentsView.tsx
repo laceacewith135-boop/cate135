@@ -28,7 +28,7 @@ interface InvoiceRow {
   amountCents: number;
   currency: 'USD' | 'KES' | null;
   isRecurring: boolean;
-  status: 'DRAFT' | 'SENT' | 'PAID' | 'OVERDUE' | 'VOID';
+  status: 'DRAFT' | 'SENT' | 'PARTIALLY_PAID' | 'PAID' | 'OVERDUE' | 'VOID';
   dueAt: string | null;
   paidAt: string | null;
   createdAt: string;
@@ -184,6 +184,9 @@ export function PaymentsView({ activeOrg, activeRole, onNotify }: PaymentsViewPr
   const [paystackModalOpen, setPaystackModalOpen] = useState(false);
   const [paystackCurrencyModal, setPaystackCurrencyModal] = useState<{ invoiceId: number; title: string; amountCents: number; currency: 'USD' | 'KES' } | null>(null);
   const [printInvoice, setPrintInvoice] = useState<InvoiceRow | null>(null);
+  const [receiptInvoice, setReceiptInvoice] = useState<InvoiceRow | null>(null);
+  const [receiptSaving, setReceiptSaving] = useState(false);
+  const [receiptForm, setReceiptForm] = useState({ amount: '', reference: '', method: 'MOBILE_MONEY' as 'CASH' | 'BANK_TRANSFER' | 'CARD' | 'MOBILE_MONEY', receivedAt: new Date().toISOString().slice(0, 10), notes: '' });
   const [saving, setSaving] = useState(false);
 
   const [invForm, setInvForm] = useState({
@@ -213,6 +216,40 @@ export function PaymentsView({ activeOrg, activeRole, onNotify }: PaymentsViewPr
 
   const canManage = ['OWNER', 'ADMIN', 'MANAGER'].includes(activeRole);
   const canWrite = ['OWNER', 'ADMIN', 'MANAGER', 'SALES_REP'].includes(activeRole);
+
+  async function submitManualReceipt(event: FormEvent) {
+    event.preventDefault();
+    if (!receiptInvoice || !receiptInvoice.currency) return;
+    const amount = Number(receiptForm.amount);
+    const amountCents = Math.round(amount * 100);
+    if (!Number.isFinite(amount) || amount <= 0 || !Number.isSafeInteger(amountCents)) {
+      onNotify('Enter a valid positive receipt amount.', 'error');
+      return;
+    }
+    setReceiptSaving(true);
+    try {
+      const result = await apiRequest<{ remainingCents: number; invoiceStatus: string }>('/api/accounting/manual-receipts', {
+        method: 'POST',
+        body: JSON.stringify({
+          invoiceId: receiptInvoice.id,
+          amountCents,
+          currency: receiptInvoice.currency,
+          reference: receiptForm.reference.trim(),
+          method: receiptForm.method,
+          receivedAt: receiptForm.receivedAt,
+          notes: receiptForm.notes,
+        }),
+      });
+      setReceiptInvoice(null);
+      setReceiptForm({ amount: '', reference: '', method: 'MOBILE_MONEY', receivedAt: new Date().toISOString().slice(0, 10), notes: '' });
+      await Promise.all([loadPayments(), loadAccounting()]);
+      onNotify(result.remainingCents === 0 ? 'Receipt recorded. Invoice fully settled.' : 'Partial receipt recorded and posted to the General Ledger.', 'success');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Could not record the receipt.', 'error');
+    } finally {
+      setReceiptSaving(false);
+    }
+  }
 
   const loadPayments = useCallback(async () => {
     setLoading(true);
@@ -1007,14 +1044,16 @@ export function PaymentsView({ activeOrg, activeRole, onNotify }: PaymentsViewPr
                           >
                             View
                           </button>
-                          {canWrite && inv.status !== 'PAID' && inv.status !== 'VOID' && (
+                          {canManage && inv.postedJournalEntryNumber && ['SENT', 'OVERDUE', 'PARTIALLY_PAID'].includes(inv.status) && (
                             <button
                               type="button"
-                              onClick={() => handleUpdateInvoiceStatus(inv.id, 'PAID')}
-                              className="px-2 py-1 rounded border border-emerald-200 text-emerald-700 hover:bg-emerald-50 text-[11px] font-medium inline-flex items-center gap-1"
+                              onClick={() => {
+                                setReceiptInvoice(inv);
+                                setReceiptForm({ amount: '', reference: '', method: 'MOBILE_MONEY', receivedAt: new Date().toISOString().slice(0, 10), notes: '' });
+                              }}
+                              className="px-2 py-1 rounded border border-emerald-200 text-emerald-700 hover:bg-emerald-50 text-[11px] font-medium"
                             >
-                              <CheckCircle2 className="w-3 h-3" />
-                              Mark Paid
+                              Record Receipt
                             </button>
                           )}
                           {canManage && (
@@ -1214,6 +1253,29 @@ export function PaymentsView({ activeOrg, activeRole, onNotify }: PaymentsViewPr
             ))
           )}
         </section>
+      )}
+
+
+      {receiptInvoice && (
+        <div className="fixed inset-0 z-50 bg-slate-950/50 flex items-center justify-center p-4">
+          <form onSubmit={submitManualReceipt} className="bg-white border border-slate-200 rounded-xl w-full max-w-md overflow-hidden shadow-xl">
+            <div className="px-5 py-4 border-b flex items-center justify-between">
+              <div><h3 className="text-sm font-semibold text-slate-900">Record Manual Receipt</h3><p className="text-[11px] text-slate-500 mt-1">{receiptInvoice.invoiceNumber} · {receiptInvoice.currency}</p></div>
+              <button type="button" onClick={() => setReceiptInvoice(null)} className="text-slate-400 hover:text-slate-700"><X className="w-4 h-4" /></button>
+            </div>
+            <div className="p-5 space-y-3 text-xs">
+              <p className="text-slate-600">Enter the amount actually received. The receipt will debit Cash or Bank and credit Accounts Receivable. Overpayments are blocked.</p>
+              <label className="block"><span className="block mb-1 font-medium text-slate-700">Amount received ({receiptInvoice.currency})</span><input required type="number" min="0.01" step="0.01" value={receiptForm.amount} onChange={e=>setReceiptForm({...receiptForm,amount:e.target.value})} className="h-9 w-full border rounded-lg px-3" /></label>
+              <label className="block"><span className="block mb-1 font-medium text-slate-700">Receipt reference / number</span><input required minLength={2} maxLength={100} value={receiptForm.reference} onChange={e=>setReceiptForm({...receiptForm,reference:e.target.value})} placeholder="e.g. MPESA-ABC123 or CASH-001" className="h-9 w-full border rounded-lg px-3" /></label>
+              <div className="grid grid-cols-2 gap-2">
+                <label><span className="block mb-1 font-medium text-slate-700">Method</span><select value={receiptForm.method} onChange={e=>setReceiptForm({...receiptForm,method:e.target.value as typeof receiptForm.method})} className="h-9 w-full border rounded-lg px-2"><option value="MOBILE_MONEY">Mobile Money</option><option value="CASH">Cash</option><option value="BANK_TRANSFER">Bank Transfer</option><option value="CARD">Card</option></select></label>
+                <label><span className="block mb-1 font-medium text-slate-700">Received date</span><input required type="date" value={receiptForm.receivedAt} onChange={e=>setReceiptForm({...receiptForm,receivedAt:e.target.value})} className="h-9 w-full border rounded-lg px-2" /></label>
+              </div>
+              <label className="block"><span className="block mb-1 font-medium text-slate-700">Notes (optional)</span><textarea maxLength={500} rows={2} value={receiptForm.notes} onChange={e=>setReceiptForm({...receiptForm,notes:e.target.value})} className="w-full border rounded-lg p-2" /></label>
+              <div className="flex justify-end gap-2 pt-2"><button type="button" onClick={()=>setReceiptInvoice(null)} className="h-9 px-3 border rounded-lg">Cancel</button><button disabled={receiptSaving} className="h-9 px-4 bg-emerald-600 text-white rounded-lg font-semibold disabled:opacity-50">{receiptSaving?'Saving…':'Save Receipt'}</button></div>
+            </div>
+          </form>
+        </div>
       )}
 
       {/* Paystack Currency & Checkout Modal */}
