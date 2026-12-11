@@ -129,9 +129,9 @@ The existing application has a broad set of agency modules and is being improved
 
 **Files:** `src/db/schema.ts`, `src/db/index.ts`
 
-**Finding:** Three AI history tables still defaulted their model field to a legacy Gemini model name, despite the local-only Ollama runtime.
+**Finding:** AI history tables still defaulted their model field to a legacy Gemini model name, and the provider default plus website chatbot label also referenced Gemini, despite the local-only Ollama runtime.
 
-**Branch change:** New schema defaults now use `qwen3:1.7b`; startup migration updates the defaults for existing PGlite databases. Existing historical records are not rewritten.
+**Branch change:** New schema defaults now use `qwen3:1.7b` and `OLLAMA`; startup migration updates AI model/provider defaults for existing PGlite databases. The website chatbot default label is now generic. Existing historical records are not rewritten.
 
 ## Verification statement
 
