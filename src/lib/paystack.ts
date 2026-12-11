@@ -147,3 +147,15 @@ export function matchesPaystackTransaction(
     actual.currency.trim().toUpperCase() === expected.currency.trim().toUpperCase()
   );
 }
+
+
+/** An invoice can only be paid in its persisted currency; null legacy currency is unsafe. */
+export function matchesInvoiceCurrency(
+  invoiceCurrency: string | null,
+  requestedCurrency: string,
+): boolean {
+  return (
+    (invoiceCurrency === 'USD' || invoiceCurrency === 'KES') &&
+    requestedCurrency === invoiceCurrency
+  );
+}
