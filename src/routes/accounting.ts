@@ -2,11 +2,12 @@ import { and, asc, desc, eq, gte, inArray, lt, lte } from 'drizzle-orm';
 import { Router } from 'express';
 import { z } from 'zod';
 import { db } from '../db/index.ts';
-import { accountingPeriodEvents, accountingPeriods, chartOfAccounts, expenses, invoices, journalEntries, journalEntryLines, paymentTransactions, users } from '../db/schema.ts';
+import { accountingPeriodEvents, accountingPeriods, businesses, chartOfAccounts, contacts, expenses, invoices, journalEntries, journalEntryLines, paymentTransactions, users } from '../db/schema.ts';
 import { calculateTrialBalance, reverseJournalLines, validateJournalLines } from '../lib/general-ledger.ts';
 import { buildBalanceSheet, buildCashFlowStatement, buildIncomeStatement, type CashFlowJournalLine, type FinancialStatementLine } from '../lib/financial-statements.ts';
 import { getExpensePostingAccounts } from '../lib/expense-posting.ts';
 import { validateManualReceipt } from '../lib/manual-receipts.ts';
+import { calculateReceivableAging, summarizeReceivables } from '../lib/receivables.ts';
 import {
   type AuthRequest,
   requireAuth,
@@ -926,6 +927,60 @@ router.post('/manual-receipts', requireModuleAccess('payments', 'write'), requir
     }
     console.error('Record manual receipt failed:', error);
     res.status(500).json({ error: 'Could not record this receipt. No partial receipt or journal was saved.' });
+  }
+});
+
+router.get('/receivables-aging', async (req: AuthRequest, res) => {
+  try {
+    const organizationId=req.activeOrg!.id;
+    const [invoiceRows,successfulPayments,postedInvoices]=await Promise.all([
+      db.select({
+        invoice:invoices,
+        businessName:businesses.name,
+        contactFirstName:contacts.firstName,
+        contactLastName:contacts.lastName,
+      }).from(invoices)
+        .leftJoin(businesses,and(eq(invoices.businessId,businesses.id),eq(invoices.organizationId,businesses.organizationId)))
+        .leftJoin(contacts,and(eq(invoices.contactId,contacts.id),eq(invoices.organizationId,contacts.organizationId)))
+        .where(and(eq(invoices.organizationId,organizationId))),
+      db.select().from(paymentTransactions).where(and(eq(paymentTransactions.organizationId,organizationId),eq(paymentTransactions.status,'SUCCESS'))),
+      db.select().from(journalEntries).where(and(eq(journalEntries.organizationId,organizationId),eq(journalEntries.sourceType,'INVOICE'))),
+    ]);
+    const paidByInvoice=new Map<number,number>();
+    const currencyMismatchInvoiceIds=new Set<number>();
+    for(const payment of successfulPayments){
+      if(payment.invoiceId===null)continue;
+      const invoice=invoiceRows.find(row=>row.invoice.id===payment.invoiceId)?.invoice;
+      if(!invoice)continue;
+      if(!invoice.currency||payment.currency!==invoice.currency){currencyMismatchInvoiceIds.add(invoice.id);continue;}
+      paidByInvoice.set(invoice.id,(paidByInvoice.get(invoice.id)??0)+payment.amountCents);
+    }
+    const postedByInvoice=new Map<number,string>();
+    for(const entry of postedInvoices)if(entry.sourceId!==null)postedByInvoice.set(entry.sourceId,entry.entryNumber);
+    const asOf=new Date();asOf.setUTCHours(0,0,0,0);
+    const receivables=invoiceRows.filter(({invoice})=>!['DRAFT','VOID'].includes(invoice.status)).map(({invoice,businessName,contactFirstName,contactLastName})=>{
+      const row=calculateReceivableAging({
+        invoiceId:invoice.id,invoiceNumber:invoice.invoiceNumber,title:invoice.title,
+        customerName:businessName||[contactFirstName,contactLastName].filter(Boolean).join(' ')||'Unassigned customer',
+        amountCents:invoice.amountCents,paidCents:paidByInvoice.get(invoice.id)??0,
+        currency:invoice.currency,dueAt:invoice.dueAt,status:invoice.status,
+        postedJournalEntryNumber:postedByInvoice.get(invoice.id)??null,
+      },asOf);
+      return {...row,paymentCurrencyMismatch:currencyMismatchInvoiceIds.has(invoice.id)};
+    });
+    const posted=receivables.filter(row=>row.postedJournalEntryNumber);
+    res.json({
+      asOf:asOf.toISOString().slice(0,10),
+      receivables,
+      summary:summarizeReceivables(posted),
+      unpostedCount:receivables.filter(row=>!row.postedJournalEntryNumber&&row.outstandingCents>0).length,
+      unclassifiedCurrencyCount:receivables.filter(row=>row.outstandingCents>0&&!['KES','USD'].includes(row.currency??'')).length,
+      paymentCurrencyMismatchCount:currencyMismatchInvoiceIds.size,
+      basis:'posted-invoices-and-successful-matching-currency-payments',
+    });
+  }catch(error){
+    console.error('Load receivables ageing failed:',error);
+    res.status(500).json({error:'Could not build Accounts Receivable ageing.'});
   }
 });
 
