@@ -113,6 +113,27 @@ export async function initDbSchema(): Promise<void> {
         ADD COLUMN IF NOT EXISTS chatbot_config jsonb NOT NULL DEFAULT '{}'::jsonb;
     `);
 
+    // Organization-scoped expense ledger. Existing installations are upgraded safely.
+    await client.query(`
+      CREATE TABLE IF NOT EXISTS expenses (
+        id SERIAL PRIMARY KEY,
+        organization_id INTEGER NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+        description TEXT NOT NULL,
+        category TEXT NOT NULL DEFAULT 'OTHER',
+        amount_cents INTEGER NOT NULL CHECK (amount_cents > 0),
+        currency TEXT NOT NULL DEFAULT 'USD',
+        expense_date TIMESTAMP NOT NULL,
+        payment_method TEXT NOT NULL DEFAULT 'OTHER',
+        vendor TEXT NOT NULL DEFAULT '',
+        reference TEXT NOT NULL DEFAULT '',
+        notes TEXT NOT NULL DEFAULT '',
+        created_by_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+        created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMP NOT NULL DEFAULT NOW()
+      );
+      CREATE INDEX IF NOT EXISTS idx_expenses_org_date ON expenses (organization_id, expense_date DESC);
+    `);
+
     // Align persisted defaults with the supported local-first Ollama model.
     // This also upgrades existing databases whose original defaults referenced Gemini.
     await client.query(`
