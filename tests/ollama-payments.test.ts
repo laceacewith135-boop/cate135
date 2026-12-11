@@ -27,10 +27,11 @@ Hi team, we noticed your profile is missing recent job photos.`;
   );
 });
 
-test('sanitizeOllamaModelName defaults to gemini-4-hydrogen and rejects unsafe tags', () => {
+test('sanitizeOllamaModelName defaults to a local Ollama model and rejects unsafe tags', () => {
   assert.equal(sanitizeOllamaModelName(''), DEFAULT_OLLAMA_MODEL);
   assert.equal(sanitizeOllamaModelName('qwen3:4b'), DEFAULT_OLLAMA_MODEL);
-  assert.equal(sanitizeOllamaModelName('gemini-4-neon'), 'gemini-4-neon');
+  assert.equal(DEFAULT_OLLAMA_MODEL, 'qwen3:1.7b');
+  assert.equal(sanitizeOllamaModelName('gemini-4-neon'), 'gemini-4-neon'); // Treated as a local tag; never routed to Gemini.
   assert.equal(sanitizeOllamaModelName('llama3.2:latest'), 'llama3.2:latest');
   assert.throws(() => sanitizeOllamaModelName('qwen3:4b; rm -rf /'));
   assert.throws(() => sanitizeOllamaModelName('model?foo=bar'));
