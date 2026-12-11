@@ -89,6 +89,7 @@ export function parseBankStatementCsv(csv: string, accountCurrency: BankCurrency
     return { rows, errors: [{ line: 1, message: 'Required columns: date, description, amount. Optional: reference, currency.' }] };
   }
 
+  const fingerprintOccurrences = new Map<string, number>();
   for (let i = 1; i < lines.length; i += 1) {
     let values: string[];
     try {
@@ -109,7 +110,9 @@ export function parseBankStatementCsv(csv: string, accountCurrency: BankCurrency
 
     const reference = referenceIndex >= 0 ? (values[referenceIndex] ?? '').trim().slice(0, 180) : '';
     const canonical = [date.toISOString().slice(0, 10), description.toLowerCase(), reference, signed.direction, signed.amountCents, accountCurrency].join('|');
-    const fingerprint = createHash('sha256').update(canonical).digest('hex');
+    const occurrence = fingerprintOccurrences.get(canonical) ?? 0;
+    fingerprintOccurrences.set(canonical, occurrence + 1);
+    const fingerprint = createHash('sha256').update(canonical + '|' + occurrence).digest('hex');
     rows.push({ fingerprint, transactionDate: date, description, reference, direction: signed.direction, amountCents: signed.amountCents, currency: accountCurrency });
   }
   return { rows, errors };
