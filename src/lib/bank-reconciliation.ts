@@ -146,10 +146,12 @@ export function parseBankStatementCsv(csv: string, accountCurrency: BankCurrency
 
 export function bankMatchIsCompatible(
   bank: Pick<ParsedBankRow, 'direction' | 'amountCents' | 'currency'>,
-  target: { type: 'PAYMENT' | 'EXPENSE'; amountCents: number; currency: string; status?: string },
+  target: { type: 'PAYMENT' | 'INVOICE' | 'EXPENSE'; amountCents: number; currency: string; status?: string; paymentMethod?: string },
 ): boolean {
-  const expectedDirection = target.type === 'PAYMENT' ? 'CREDIT' : 'DEBIT';
+  const expectedDirection = target.type === 'EXPENSE' ? 'DEBIT' : 'CREDIT';
   if (bank.direction !== expectedDirection || bank.amountCents !== target.amountCents || bank.currency !== target.currency) return false;
   if (target.type === 'PAYMENT' && target.status !== 'SUCCESS') return false;
+  if (target.type === 'INVOICE' && target.status !== 'PAID') return false;
+  if (target.type === 'EXPENSE' && !['BANK_TRANSFER', 'CARD', 'MOBILE_MONEY'].includes(target.paymentMethod ?? '')) return false;
   return true;
 }
