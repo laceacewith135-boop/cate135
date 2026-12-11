@@ -1054,7 +1054,7 @@ router.get('/receivables-aging', async (req: AuthRequest, res) => {
         currency:invoice.currency,dueAt:invoice.dueAt,status:invoice.status,
         postedJournalEntryNumber:postedByInvoice.get(invoice.id)??null,
       },asOf);
-      return {...row,paymentCurrencyMismatch:currencyMismatchInvoiceIds.has(invoice.id)};
+      return {...row,businessId:invoice.businessId,contactId:invoice.contactId,paymentCurrencyMismatch:currencyMismatchInvoiceIds.has(invoice.id)};
     });
     const posted=receivables.filter(row=>row.postedJournalEntryNumber);
     res.json({
