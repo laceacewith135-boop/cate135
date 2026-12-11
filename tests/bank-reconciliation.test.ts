@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { bankMatchIsCompatible, parseBankStatementCsv } from '../src/lib/bank-reconciliation.ts';
+import { bankMatchIsCompatible, ledgerPostingMatchesBankRow, parseBankStatementCsv } from '../src/lib/bank-reconciliation.ts';
 
 test('parses quoted bank CSV rows, KES values, credits and debits', () => {
   const result = parseBankStatementCsv(
@@ -84,4 +84,29 @@ test('only exact same-currency debits match expenses', () => {
   assert.equal(bankMatchIsCompatible(bank, { type: 'EXPENSE', amountCents: 9000, currency: 'USD', paymentMethod: 'CASH' }), false);
   assert.equal(bankMatchIsCompatible(bank, { type: 'EXPENSE', amountCents: 9000, currency: 'KES', paymentMethod: 'BANK_TRANSFER' }), false);
   assert.equal(bankMatchIsCompatible({ ...bank, direction: 'CREDIT' }, { type: 'EXPENSE', amountCents: 9000, currency: 'USD', paymentMethod: 'BANK_TRANSFER' }), false);
+});
+
+
+test('bank reconciliation requires an exact posted payment journal', () => {
+  const bank = { direction: 'CREDIT' as const, amountCents: 50000, currency: 'KES' };
+  const lines = [
+    { accountCode: '1010', debitCents: 50000, creditCents: 0 },
+    { accountCode: '1100', debitCents: 0, creditCents: 50000 },
+  ];
+  assert.equal(ledgerPostingMatchesBankRow(bank, { type: 'PAYMENT', amountCents: 50000, currency: 'KES' }, 'PAYSTACK_PAYMENT', 'KES', lines), true);
+  assert.equal(ledgerPostingMatchesBankRow(bank, { type: 'PAYMENT', amountCents: 50000, currency: 'KES' }, null, 'KES', lines), false);
+  assert.equal(ledgerPostingMatchesBankRow(bank, { type: 'PAYMENT', amountCents: 50000, currency: 'KES' }, 'PAYSTACK_PAYMENT', 'USD', lines), false);
+  assert.equal(ledgerPostingMatchesBankRow(bank, { type: 'PAYMENT', amountCents: 50000, currency: 'KES' }, 'PAYSTACK_PAYMENT', 'KES', [lines[0]!, { ...lines[1]!, creditCents: 49999 }]), false);
+});
+
+test('bank reconciliation requires an exact posted bank-paid expense journal', () => {
+  const bank = { direction: 'DEBIT' as const, amountCents: 9000, currency: 'USD' };
+  const lines = [
+    { accountCode: '5400', debitCents: 9000, creditCents: 0 },
+    { accountCode: '1010', debitCents: 0, creditCents: 9000 },
+  ];
+  assert.equal(ledgerPostingMatchesBankRow(bank, { type: 'EXPENSE', amountCents: 9000, currency: 'USD' }, 'EXPENSE', 'USD', lines), true);
+  assert.equal(ledgerPostingMatchesBankRow(bank, { type: 'EXPENSE', amountCents: 9000, currency: 'USD' }, null, 'USD', lines), false);
+  assert.equal(ledgerPostingMatchesBankRow(bank, { type: 'EXPENSE', amountCents: 9000, currency: 'USD' }, 'EXPENSE', 'USD', [lines[0]!, { ...lines[1]!, accountCode: '1000' }]), false);
+  assert.equal(ledgerPostingMatchesBankRow({ ...bank, direction: 'CREDIT' }, { type: 'EXPENSE', amountCents: 9000, currency: 'USD' }, 'EXPENSE', 'USD', lines), false);
 });
