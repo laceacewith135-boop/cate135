@@ -130,3 +130,24 @@ test('bank reconciliation requires an exact posted bank-paid expense journal', (
   assert.equal(ledgerPostingMatchesBankRow(bank, { type: 'EXPENSE', amountCents: 9000, currency: 'USD' }, 'EXPENSE', 'USD', [lines[0]!, { ...lines[1]!, accountCode: '1000' }]), false);
   assert.equal(ledgerPostingMatchesBankRow({ ...bank, direction: 'CREDIT' }, { type: 'EXPENSE', amountCents: 9000, currency: 'USD' }, 'EXPENSE', 'USD', lines), false);
 });
+
+
+test('customer refunds match only exact bank debits and non-cash refund methods', () => {
+  const bank = { direction: 'DEBIT' as const, amountCents: 42500, currency: 'KES' };
+  assert.equal(bankMatchIsCompatible(bank, { type: 'CUSTOMER_REFUND', amountCents: 42500, currency: 'KES', paymentMethod: 'BANK_TRANSFER' }), true);
+  assert.equal(bankMatchIsCompatible(bank, { type: 'CUSTOMER_REFUND', amountCents: 42500, currency: 'KES', paymentMethod: 'CASH' }), false);
+  assert.equal(bankMatchIsCompatible({ ...bank, direction: 'CREDIT' }, { type: 'CUSTOMER_REFUND', amountCents: 42500, currency: 'KES', paymentMethod: 'CARD' }), false);
+  assert.equal(bankMatchIsCompatible(bank, { type: 'CUSTOMER_REFUND', amountCents: 42500, currency: 'USD', paymentMethod: 'MOBILE_MONEY' }), false);
+});
+
+test('customer refund reconciliation requires the posted AR-to-bank refund journal', () => {
+  const bank = { direction: 'DEBIT' as const, amountCents: 42500, currency: 'KES' };
+  const lines = [
+    { accountCode: '1100', debitCents: 42500, creditCents: 0 },
+    { accountCode: '1010', debitCents: 0, creditCents: 42500 },
+  ];
+  assert.equal(ledgerPostingMatchesBankRow(bank, { type: 'CUSTOMER_REFUND', amountCents: 42500, currency: 'KES' }, 'CUSTOMER_REFUND', 'KES', lines), true);
+  assert.equal(ledgerPostingMatchesBankRow(bank, { type: 'CUSTOMER_REFUND', amountCents: 42500, currency: 'KES' }, 'EXPENSE', 'KES', lines), false);
+  assert.equal(ledgerPostingMatchesBankRow({ ...bank, direction: 'CREDIT' }, { type: 'CUSTOMER_REFUND', amountCents: 42500, currency: 'KES' }, 'CUSTOMER_REFUND', 'KES', lines), false);
+  assert.equal(ledgerPostingMatchesBankRow(bank, { type: 'CUSTOMER_REFUND', amountCents: 42500, currency: 'KES' }, 'CUSTOMER_REFUND', 'KES', [lines[0]!, { ...lines[1]!, creditCents: 42499 }]), false);
+});
