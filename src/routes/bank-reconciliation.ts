@@ -2,7 +2,7 @@ import { and, desc, eq, ne } from 'drizzle-orm';
 import { Router } from 'express';
 import { z } from 'zod';
 import { db } from '../db/index.ts';
-import { bankAccounts, bankStatementTransactions, expenses, invoices, paymentTransactions } from '../db/schema.ts';
+import { bankAccounts, bankStatementTransactions, chartOfAccounts, expenses, invoices, journalEntries, journalEntryLines, paymentTransactions } from '../db/schema.ts';
 import {
   type AuthRequest,
   requireAuth,
@@ -10,7 +10,7 @@ import {
   requireOrganization,
   requireRole,
 } from '../middleware/auth.ts';
-import { bankMatchIsCompatible, parseBankStatementCsv, type BankCurrency } from '../lib/bank-reconciliation.ts';
+import { bankMatchIsCompatible, ledgerPostingMatchesBankRow, parseBankStatementCsv, type BankCurrency } from '../lib/bank-reconciliation.ts';
 
 const router = Router();
 const WRITE_ROLES = ['OWNER', 'AGENCY_OWNER', 'ADMIN', 'AGENCY_ADMIN', 'ACCOUNT_OWNER', 'ACCOUNT_ADMIN', 'MANAGER'] as const;
@@ -118,7 +118,7 @@ router.post('/accounts/:id/import', requireModuleAccess('payments', 'write'), re
 
 router.post('/transactions/:id/match', requireModuleAccess('payments', 'write'), requireRole(WRITE_ROLES), async (req: AuthRequest, res) => {
   const transactionId = Number(req.params.id);
-  const target = z.object({ type: z.enum(['PAYMENT', 'INVOICE', 'EXPENSE']), recordId: z.number().int().positive() }).safeParse(req.body);
+  const target = z.object({ type: z.enum(['PAYMENT', 'EXPENSE']), recordId: z.number().int().positive() }).safeParse(req.body);
   if (!Number.isSafeInteger(transactionId) || transactionId <= 0 || !target.success) {
     res.status(400).json({ error: 'Invalid reconciliation match details.' });
     return;
@@ -142,11 +142,6 @@ router.post('/transactions/:id/match', requireModuleAccess('payments', 'write'),
         .where(and(eq(paymentTransactions.id, target.data.recordId), eq(paymentTransactions.organizationId, req.activeOrg!.id)))
         .limit(1);
       if (payment) targetRow = { amountCents: payment.amountCents, currency: payment.currency, status: payment.status };
-    } else if (target.data.type === 'INVOICE') {
-      const [invoice] = await db.select().from(invoices)
-        .where(and(eq(invoices.id, target.data.recordId), eq(invoices.organizationId, req.activeOrg!.id)))
-        .limit(1);
-      if (invoice) targetRow = { amountCents: invoice.amountCents, currency: invoice.currency ?? '', status: invoice.status };
     } else {
       const [expense] = await db.select().from(expenses)
         .where(and(eq(expenses.id, target.data.recordId), eq(expenses.organizationId, req.activeOrg!.id)))
@@ -157,11 +152,41 @@ router.post('/transactions/:id/match', requireModuleAccess('payments', 'write'),
       res.status(404).json({ error: 'The selected payment or expense was not found in this workspace.' });
       return;
     }
-    if (!bankMatchIsCompatible(
-      { direction: bankRow.direction as 'CREDIT' | 'DEBIT', amountCents: bankRow.amountCents, currency: bankRow.currency },
-      { type: target.data.type, ...targetRow },
-    )) {
+    const bankMatch = { direction: bankRow.direction as 'CREDIT' | 'DEBIT', amountCents: bankRow.amountCents, currency: bankRow.currency };
+    if (!bankMatchIsCompatible(bankMatch, { type: target.data.type, ...targetRow })) {
       res.status(409).json({ error: 'Match rejected. Direction, exact amount, currency, and successful payment status must all agree.' });
+      return;
+    }
+
+    const sourceType = target.data.type === 'PAYMENT' ? 'PAYSTACK_PAYMENT' : 'EXPENSE';
+    const [postedEntry] = await db.select().from(journalEntries).where(and(
+      eq(journalEntries.organizationId, req.activeOrg!.id),
+      eq(journalEntries.sourceType, sourceType),
+      eq(journalEntries.sourceId, target.data.recordId),
+    )).limit(1);
+    if (!postedEntry) {
+      res.status(409).json({ error: 'Post this payment or expense to the General Ledger before reconciling it.' });
+      return;
+    }
+    const postedLines = await db.select({
+      accountCode: chartOfAccounts.code,
+      debitCents: journalEntryLines.debitCents,
+      creditCents: journalEntryLines.creditCents,
+    }).from(journalEntryLines)
+      .innerJoin(chartOfAccounts, eq(journalEntryLines.accountId, chartOfAccounts.id))
+      .where(and(
+        eq(journalEntryLines.organizationId, req.activeOrg!.id),
+        eq(journalEntryLines.journalEntryId, postedEntry.id),
+        eq(chartOfAccounts.organizationId, req.activeOrg!.id),
+      ));
+    if (!ledgerPostingMatchesBankRow(
+      bankMatch,
+      { type: target.data.type, amountCents: targetRow.amountCents, currency: targetRow.currency },
+      postedEntry.sourceType,
+      postedEntry.currency,
+      postedLines,
+    )) {
+      res.status(409).json({ error: 'The posted journal does not agree with this bank line. Review the journal before reconciling.' });
       return;
     }
 
