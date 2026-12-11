@@ -724,7 +724,7 @@ export function AiAssistantView({
             <div className="space-y-1 text-xs">
               <div className="font-semibold text-slate-900">
                 {status.modelReady
-                  ? `Local Ollama is ready (${modelName}) — Native function calling, bespoke website architecture & URL design replication ready`
+                  ? `Local Ollama is connected (${modelName}). Tool calling depends on the selected model's capabilities.`
                   : status.error || 'Local Ollama is unavailable. Install/start Ollama and pull the selected model.'}
               </div>
             </div>
@@ -763,9 +763,9 @@ export function AiAssistantView({
               onChange={(e) => setConfigModelInput(e.target.value)}
               className="w-full h-9 px-3 rounded-lg border border-slate-300 text-xs font-mono text-slate-800 bg-white"
             >
-              <option value="gemini-4-hydrogen">qwen3:1.7b (CPU-friendly local model)</option>
-              <option value="gemini-4-neon">qwen3:4b (larger local model; requires more RAM)</option>
-              <option value="groq/llama-3.3-70b-versatile">llama3.2:latest (local model, if installed)</option>
+              {availableModels.map((model) => (
+                <option key={model} value={model}>{model}</option>
+              ))}
             </select>
           </div>
           <div className="flex items-center gap-2">
