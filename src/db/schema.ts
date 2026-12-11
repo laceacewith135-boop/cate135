@@ -295,6 +295,31 @@ export const invoices = pgTable('invoices', {
   createdAt: timestamp('created_at').defaultNow().notNull(),
 });
 
+export const expenses = pgTable(
+  'expenses',
+  {
+    id: serial('id').primaryKey(),
+    organizationId: integer('organization_id')
+      .references(() => organizations.id, { onDelete: 'cascade' })
+      .notNull(),
+    description: text('description').notNull(),
+    category: text('category').notNull().default('OTHER'),
+    amountCents: integer('amount_cents').notNull(),
+    currency: text('currency').notNull().default('USD'),
+    expenseDate: timestamp('expense_date').notNull(),
+    paymentMethod: text('payment_method').notNull().default('OTHER'),
+    vendor: text('vendor').notNull().default(''),
+    reference: text('reference').notNull().default(''),
+    notes: text('notes').notNull().default(''),
+    createdByUserId: integer('created_by_user_id').references(() => users.id, { onDelete: 'set null' }),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (table) => [
+    uniqueIndex('expenses_org_reference_idx').on(table.organizationId, table.reference),
+  ],
+);
+
 export const emailTemplates = pgTable('email_templates', {
   id: serial('id').primaryKey(),
   organizationId: integer('organization_id')
