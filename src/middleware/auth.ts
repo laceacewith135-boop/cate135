@@ -234,23 +234,9 @@ export async function requireOrganization(
     } else {
       const userOrgs = await getRequestUserOrgs(req);
       if (userOrgs.length === 0) {
-        const createdOrg = await provisionOrganizationForUser(
-          req.authUser.id,
-          `${req.authUser.fullName.split(' ')[0]}'s Agency`,
-          'OWNER',
-        );
-        req.activeOrg = {
-          ...createdOrg,
-          enabledModules: normalizeEnabledModules(createdOrg.enabledModules),
-        };
-        req.activeRole = 'OWNER';
-        req.isAgencySupervisor = true;
-        req.effectivePermissions = resolveEffectivePermissions({
-          role: 'OWNER',
-          accountType: createdOrg.accountType,
-          enabledModules: createdOrg.enabledModules,
+        res.status(403).json({
+          error: 'Your account is not assigned to a workspace. Ask an agency administrator for access.',
         });
-        next();
         return;
       }
 
