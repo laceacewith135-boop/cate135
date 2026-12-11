@@ -277,3 +277,16 @@ The existing application has a broad set of agency modules and is being improved
 
 - Period revenue and monthly recorded inflows now require an actual invoice paid date. Paid invoices with missing payment dates are excluded from period totals and disclosed separately by currency, rather than being assigned to their creation date.
 - CRM pipeline and won-deal values are labeled as currency-unspecified in the report UI and exports; they are not presented as USD until the deal schema supports an explicit currency.
+
+
+### General ledger foundation
+
+- Added organization-scoped chart of accounts, journal headers, and journal lines with startup migrations for existing PGlite installations.
+- The chart seeds standard asset, liability, equity, revenue, and expense accounts idempotently for each workspace.
+- Added a manual journal-entry API and UI. Entries require 2–50 lines, whole-cent non-negative amounts, exactly one debit or credit per line, and equal debit/credit totals. All lines in an entry use one currency.
+- Added a general-ledger account endpoint and a trial balance grouped by account and currency. USD and KES balances are never netted together.
+- Posted journal entries are immutable through the API; corrections must be made with a new reversing entry. No update/delete endpoints are exposed.
+- Database constraints enforce allowed account types, allowed normal balances, currency values, and valid debit/credit line shapes. Organization-scoped queries guard chart, entry, line, and ledger access.
+- Added unit tests for balanced/unbalanced journals, invalid lines, amount safety, and currency-separated trial balances.
+
+**Current scope and accounting controls:** This is a manual double-entry foundation, not yet an automated posting engine. Existing invoices, Paystack payments, expenses, and bank matches are not automatically journalized, so the trial balance only reflects journal entries explicitly posted by an authorized user. No opening balances are imported or inferred. Users must enter opening balances with a balanced journal and appropriate supporting records. There is not yet a custom-account editor, period locking, approvals, tax handling, bank-to-ledger auto-posting, financial statements, or reversal workflow UI. The API is append-only and a reversing entry can be posted manually, but reversal linkage is not yet tracked.
