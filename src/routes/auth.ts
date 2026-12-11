@@ -202,10 +202,12 @@ router.post('/login', async (req, res) => {
       .where(eq(users.id, user.id))
       .returning();
 
-    let orgs = await getUserOrganizations(user.id);
+    const orgs = await getUserOrganizations(user.id);
     if (orgs.length === 0) {
-      await provisionOrganizationForUser(user.id, `${user.fullName.split(' ')[0]}'s Agency`, 'OWNER');
-      orgs = await getUserOrganizations(user.id);
+      res.status(403).json({
+        error: 'Your account is not assigned to a workspace. Ask an agency administrator to restore or invite your access.',
+      });
+      return;
     }
 
     const landingOrg =
