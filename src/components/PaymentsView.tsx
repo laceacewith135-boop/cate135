@@ -51,7 +51,7 @@ interface CashFlowRow { accountCode: string; accountName: string; amountCents: n
 interface CashFlowCurrency { currency: 'KES' | 'USD'; operating: CashFlowRow[]; investing: CashFlowRow[]; financing: CashFlowRow[]; unclassified: CashFlowRow[]; operatingNetCents: number; investingNetCents: number; financingNetCents: number; unclassifiedNetCents: number; openingCashCents: number; netChangeCents: number; closingCashCents: number; ledgerCashBalanceCents: number; isReconciled: boolean; }
 interface FinancialStatementsPayload { period: { from: string; to: string }; incomeStatement: IncomeStatementCurrency[]; balanceSheet: BalanceSheetCurrency[]; cashFlowStatement: CashFlowCurrency[]; basis: string; }
 interface JournalLineDraft { accountId: string; description: string; debit: string; credit: string; }
-interface JournalEntryRow { id: number; entryNumber: string; entryDate: string; description: string; reference: string; currency: 'USD' | 'KES'; sourceType: string | null; sourceId: number | null; lines: Array<{ id: number; accountId: number; debitCents: number; creditCents: number; account: ChartAccountRow }> }
+interface JournalEntryRow { id: number; entryNumber: string; entryDate: string; description: string; reference: string; currency: 'USD' | 'KES'; sourceType: string | null; sourceId: number | null; reversalOfId: number | null; lines: Array<{ id: number; accountId: number; debitCents: number; creditCents: number; account: ChartAccountRow }> }
 
 interface BankAccountRow { id: number; name: string; bankName: string; currency: 'USD' | 'KES'; accountLast4: string; isActive: boolean; }
 interface BankStatementRow { id: number; bankAccountId: number; transactionDate: string; description: string; reference: string; direction: 'CREDIT' | 'DEBIT'; amountCents: number; currency: 'USD' | 'KES'; matchType: 'UNMATCHED' | 'PAYMENT' | 'INVOICE' | 'EXPENSE' | 'IGNORED'; matchedRecordId: number | null; }
@@ -156,6 +156,10 @@ export function PaymentsView({ activeOrg, activeRole, onNotify }: PaymentsViewPr
   const [financialStatements, setFinancialStatements] = useState<FinancialStatementsPayload | null>(null);
   const [journalFormOpen, setJournalFormOpen] = useState(false);
   const [journalSaving, setJournalSaving] = useState(false);
+  const [reversalEntryId, setReversalEntryId] = useState<number | null>(null);
+  const [reversalReason, setReversalReason] = useState('');
+  const [reversalDate, setReversalDate] = useState(new Date().toISOString().slice(0, 10));
+  const [reversalSaving, setReversalSaving] = useState(false);
   const [journalDate, setJournalDate] = useState(new Date().toISOString().slice(0, 10));
   const [journalDescription, setJournalDescription] = useState('');
   const [journalReference, setJournalReference] = useState('');
@@ -336,6 +340,26 @@ export function PaymentsView({ activeOrg, activeRole, onNotify }: PaymentsViewPr
       onNotify(isActive ? 'Account reactivated.' : 'Account deactivated. Existing ledger history is preserved.', 'success');
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Could not update account.', 'error');
+    }
+  }
+
+  async function submitJournalReversal(event: FormEvent) {
+    event.preventDefault();
+    if (!reversalEntryId) return;
+    setReversalSaving(true);
+    try {
+      await apiRequest('/api/accounting/journal-entries/' + reversalEntryId + '/reverse', {
+        method: 'POST',
+        body: JSON.stringify({ reason: reversalReason, reversalDate }),
+      });
+      setReversalEntryId(null);
+      setReversalReason('');
+      await loadAccounting();
+      onNotify('Reversal posted as a new journal entry. The original remains unchanged.', 'success');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Could not reverse this journal entry.', 'error');
+    } finally {
+      setReversalSaving(false);
     }
   }
 
@@ -965,7 +989,17 @@ export function PaymentsView({ activeOrg, activeRole, onNotify }: PaymentsViewPr
           )}
           <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
             <div className="px-4 py-3 border-b"><h3 className="text-sm font-semibold text-slate-900">Recent Journal Entries</h3><p className="text-xs text-slate-500 mt-1">Posted entries are permanent. Corrections should be made with a new reversing entry.</p></div>
-            {journalEntries.length===0?<p className="p-8 text-center text-xs text-slate-500">No posted journal entries yet.</p>:<div className="divide-y divide-slate-100">{journalEntries.map(entry=><details key={entry.id} className="p-3"><summary className="cursor-pointer flex flex-wrap items-center justify-between gap-2 text-xs"><span><strong className="text-slate-900">{entry.entryNumber}</strong> · {formatDate(entry.entryDate)} · {entry.description}</span><span className="font-semibold">{entry.currency} · {formatCurrency(entry.lines.reduce((sum,line)=>sum+line.debitCents,0),entry.currency)}</span></summary><div className="mt-3 overflow-x-auto"><table className="w-full text-left text-[11px]"><thead><tr className="text-slate-500"><th className="py-1">Account</th><th className="py-1 text-right">Debit</th><th className="py-1 text-right">Credit</th></tr></thead><tbody>{entry.lines.map(line=><tr key={line.id} className="border-t"><td className="py-2">{line.account.code} · {line.account.name}</td><td className="py-2 text-right">{line.debitCents?formatCurrency(line.debitCents,entry.currency):'—'}</td><td className="py-2 text-right">{line.creditCents?formatCurrency(line.creditCents,entry.currency):'—'}</td></tr>)}</tbody></table></div></details>)}</div>}
+            {journalEntries.length===0?<p className="p-8 text-center text-xs text-slate-500">No posted journal entries yet.</p>:<div className="divide-y divide-slate-100">{journalEntries.map(entry=><details key={entry.id} className="p-3"><summary className="cursor-pointer flex flex-wrap items-center justify-between gap-2 text-xs"><span><strong className="text-slate-900">{entry.entryNumber}</strong> · {formatDate(entry.entryDate)} · {entry.description}</span><span className="font-semibold">{entry.currency} · {formatCurrency(entry.lines.reduce((sum,line)=>sum+line.debitCents,0),entry.currency)}</span></summary><div className="mt-3 overflow-x-auto"><table className="w-full text-left text-[11px]"><thead><tr className="text-slate-500"><th className="py-1">Account</th><th className="py-1 text-right">Debit</th><th className="py-1 text-right">Credit</th></tr></thead><tbody>{entry.lines.map(line=><tr key={line.id} className="border-t"><td className="py-2">{line.account.code} · {line.account.name}</td><td className="py-2 text-right">{line.debitCents?formatCurrency(line.debitCents,entry.currency):'—'}</td><td className="py-2 text-right">{line.creditCents?formatCurrency(line.creditCents,entry.currency):'—'}</td></tr>)}</tbody></table></div>
+              {entry.reversalOfId&&<p className="mt-3 text-[11px] text-amber-700">This entry reverses journal #{entry.reversalOfId}.</p>}
+              {!entry.reversalOfId&&journalEntries.some(candidate=>candidate.reversalOfId===entry.id)&&<p className="mt-3 text-[11px] text-amber-700">This entry has been reversed.</p>}
+              {canManage&&!entry.reversalOfId&&!journalEntries.some(candidate=>candidate.reversalOfId===entry.id)&&<div className="mt-3"><button type="button" onClick={()=>{setReversalEntryId(entry.id);setReversalDate(new Date().toISOString().slice(0,10));setReversalReason('');}} className="text-[11px] font-semibold text-rose-700 hover:underline">Reverse this entry</button>
+                {reversalEntryId===entry.id&&<form onSubmit={submitJournalReversal} className="mt-2 grid grid-cols-1 sm:grid-cols-3 gap-2 rounded-lg bg-rose-50 p-3">
+                  <label className="text-[11px] text-slate-600">Reversal date<input required type="date" value={reversalDate} onChange={e=>setReversalDate(e.target.value)} className="block mt-1 w-full h-8 px-2 border rounded text-xs text-slate-900"/></label>
+                  <label className="text-[11px] text-slate-600 sm:col-span-2">Reason<input required minLength={3} maxLength={240} value={reversalReason} onChange={e=>setReversalReason(e.target.value)} placeholder="Explain why this entry must be reversed" className="block mt-1 w-full h-8 px-2 border rounded text-xs text-slate-900"/></label>
+                  <div className="sm:col-span-3 flex justify-end gap-2"><button type="button" onClick={()=>setReversalEntryId(null)} className="px-3 py-1.5 rounded border text-xs">Cancel</button><button type="submit" disabled={reversalSaving} className="px-3 py-1.5 rounded bg-rose-700 text-white text-xs disabled:opacity-50">{reversalSaving?'Posting…':'Confirm reversal'}</button></div>
+                </form>}
+              </div>}
+            </details>)}</div>}
           </div>
           <div className="bg-white border border-slate-200 rounded-xl p-4"><h3 className="text-sm font-semibold text-slate-900">Chart of Accounts</h3><p className="text-xs text-slate-500 mt-1">Standard accounts are protected. Add workspace-specific accounts when needed; deactivation preserves all existing journal history.</p>
             {canManage && <form onSubmit={saveCustomAccount} className="grid grid-cols-1 sm:grid-cols-4 gap-2 mt-3 p-3 rounded-lg bg-slate-50">
