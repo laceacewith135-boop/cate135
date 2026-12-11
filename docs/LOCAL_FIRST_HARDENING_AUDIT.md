@@ -240,3 +240,6 @@ The existing application has a broad set of agency modules and is being improved
 - The report's net figure is revenue less expenses recorded in this system for the selected period; it is not a complete statutory profit-and-loss statement. It excludes unrecorded costs, tax adjustments, accruals, depreciation, and other accounting adjustments.
 - Bank reconciliation and receipt attachments are not implemented.
 - GitHub Actions has remained queued; no successful build, automated test, PGlite migration test, or browser test is claimed.
+
+
+**Additional automated test coverage added:** `tests/paystack.test.ts` now checks that USD invoices only accept USD checkout, KES invoices only accept KES checkout, and legacy invoices with unknown currency accept neither. These tests are committed but have not yet executed in CI.
