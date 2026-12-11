@@ -363,3 +363,19 @@ The existing application has a broad set of agency modules and is being improved
 - Added unit tests for partial refunds, over-refunds, received-funds limits, currency/method checks, and unsafe cent amounts.
 
 **Remaining limits / verification:** External provider refunds are not automated, and refunds received outside the system must be recorded manually. Paystack callback/webhook transaction updates are still provider-controlled flows and are not part of the invoice-row lock added to the three local workflows. No local database migration, runtime test, typecheck, build, or complete test suite has been executed here; GitHub Actions must verify the branch before release. Credit-note revenue/tax allocation and refund evidence attachments remain future work.
+
+
+### Finance implementation — customer refund bank reconciliation
+
+**Files:** `src/lib/bank-reconciliation.ts`, `src/routes/bank-reconciliation.ts`, `src/routes/accounting.ts`, `src/components/PaymentsView.tsx`, `src/db/index.ts`
+
+**Implemented on the development branch:**
+- Added workspace-scoped read-only candidates for recorded customer refunds, including their posted journal number.
+- Bank reconciliation now offers customer refunds as candidates for outgoing statement debits only when the refund has a posted journal, the amount and currency match exactly, and the method is bank transfer, card or mobile money. Cash refunds are deliberately excluded from bank matching.
+- The server verifies the journal source is `CUSTOMER_REFUND`, the journal currency and totals match, and the two posting lines are exactly debit Accounts Receivable (1100) / credit Bank (1010). A statement match does not create or alter a refund or journal.
+- Added a database match-type constraint and an expanded unique index so one refund cannot be matched to multiple statement lines. Existing statement matches are preserved.
+- Added helper tests for exact amount/currency/direction, allowed refund methods, and the required posted journal shape.
+
+**Verification still required:** Run the automated suite and PGlite startup migration against both a fresh database and a copy of an existing database. Exercise a bank-transfer refund, card/mobile-money refund, cash refund exclusion, wrong amount/currency, duplicate statement match, unmatch and cross-workspace access. No test pass is claimed until CI completes.
+
+**Accounting limitation retained:** The invoice schema stores one gross amount and currency, but no invoice-line tax breakdown or tax rate. Credit notes therefore cannot safely allocate a credit between revenue and tax payable. The current credit-note journal uses the Service Revenue account for the full credit amount; do not treat that as a tax-compliant credit-note workflow or use it to prepare statutory tax returns. A tax-aware invoice/credit-note model must be designed before adding tax allocation.
