@@ -22,7 +22,7 @@ import {
   websites,
 } from '../db/schema.ts';
 import { serializeCsv } from '../lib/csv.ts';
-import { buildMonthlyRecordedCashMovement, summariseBankReconciliation } from '../lib/finance-reporting.ts';
+import { buildMonthlyRecordedCashMovement, summariseBankReconciliation, summariseExpensesByCategory } from '../lib/finance-reporting.ts';
 import { computePaidVsOrganicComparison } from '../lib/google-ads-analytics.ts';
 import {
   type AuthRequest,
@@ -124,6 +124,7 @@ async function buildOrganizationReport(orgId: number, range: string) {
   // Operational summaries are deliberately separate from formal bank and accrual accounting.
   const cashFlowByCurrencyMonth = buildMonthlyRecordedCashMovement(allInvoices, allExpenses, start, end);
   const reconciliationByCurrency = summariseBankReconciliation(allBankStatementTransactions, start, end);
+  const expensesByCategory = summariseExpensesByCategory(allExpenses, start, end);
   const unclassifiedInvoices = allInvoices.filter((i) => !i.currency);
   const unclassifiedPaidInvoices = unclassifiedInvoices.filter((i) => i.status === 'PAID' && inRange(i.paidAt ?? i.createdAt));
   const unclassifiedPaidInvoiceCount = unclassifiedPaidInvoices.length;
@@ -198,6 +199,7 @@ async function buildOrganizationReport(orgId: number, range: string) {
       financeByCurrency,
       cashFlowByCurrencyMonth,
       reconciliationByCurrency,
+      expensesByCategory,
       unclassifiedPaidInvoiceCount,
       unclassifiedPaidInvoiceCents,
       appointmentsInRange: allAppointments.filter((a) => inRange(a.startsAt)).length,
