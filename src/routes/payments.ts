@@ -524,6 +524,22 @@ router.post(
         return;
       }
 
+      const priorReceipts = await db.select().from(paymentTransactions).where(and(
+        eq(paymentTransactions.organizationId, orgId),
+        eq(paymentTransactions.invoiceId, inv.id),
+        eq(paymentTransactions.status, 'SUCCESS'),
+      ));
+      if (priorReceipts.some((receipt) => receipt.currency !== inv.currency)) {
+        res.status(409).json({ error: 'Existing receipts use a different currency. Review the invoice before accepting another payment.' });
+        return;
+      }
+      const receivedCents = priorReceipts.reduce((sum, receipt) => sum + receipt.amountCents, 0);
+      const outstandingCents = inv.amountCents - receivedCents;
+      if (!Number.isSafeInteger(outstandingCents) || outstandingCents <= 0) {
+        res.status(409).json({ error: 'This invoice has no remaining balance to pay.' });
+        return;
+      }
+
       const creds = await getOrgPaystackCredentials(orgId);
       if (!creds.secretKey) {
         res.status(400).json({ error: 'Paystack secret key is not configured. Please configure Paystack in Settings.' });
@@ -546,7 +562,7 @@ router.post(
 
       const initResult = await initializePaystackTransaction({
         email: customerEmail,
-        amountCents: inv.amountCents,
+        amountCents: outstandingCents,
         currency,
         reference,
         callbackUrl,
@@ -562,7 +578,7 @@ router.post(
         contactId: inv.contactId,
         provider: 'PAYSTACK',
         reference,
-        amountCents: inv.amountCents,
+        amountCents: outstandingCents,
         currency,
         status: 'PENDING',
         customerEmail,
