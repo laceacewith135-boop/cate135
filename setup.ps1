@@ -3,26 +3,29 @@ $ErrorActionPreference = "Stop"
 Write-Host "=== LocalGrowth OS - Windows Setup ===" -ForegroundColor Cyan
 
 if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
-    Write-Error "Node.js is not installed. Please install Node.js 20+ from https://nodejs.org/"
+    throw "Node.js 20+ is required. Install it from https://nodejs.org/ and reopen PowerShell."
 }
-if (-not (Get-Command docker -ErrorAction SilentlyContinue)) {
-    Write-Error "Docker is not installed. Please install Docker Desktop for Windows."
+$nodeVersion = [version]((node --version).TrimStart("v"))
+if ($nodeVersion.Major -lt 20) {
+    throw "Node.js 20 or newer is required. Detected $nodeVersion."
+}
+if (-not (Get-Command npm -ErrorAction SilentlyContinue)) {
+    throw "npm was not found. Reinstall Node.js with npm included."
 }
 
 if (-not (Test-Path ".env")) {
-    $rawEnv = Get-Content ".env.example" -Raw
-    $bytes = New-Object byte[] 18
-    [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
-    $generatedPass = [Convert]::ToBase64String($bytes) -replace '[+/=]', 'x'
-    $rawEnv = $rawEnv -replace 'SQL_PASSWORD=""', "SQL_PASSWORD=""$generatedPass"""
-    $rawEnv = $rawEnv -replace 'SQL_ADMIN_PASSWORD=""', "SQL_ADMIN_PASSWORD=""$generatedPass"""
-    Set-Content -Path ".env" -Value $rawEnv -Encoding UTF8
-    Write-Host "Created .env with a generated local PostgreSQL password." -ForegroundColor Green
+    Copy-Item ".env.example" ".env"
+    Write-Host "Created .env from .env.example. Review local settings if needed." -ForegroundColor Green
 } else {
-    Write-Host ".env already exists. Keeping existing configuration." -ForegroundColor Green
+    Write-Host ".env already exists. Existing settings were preserved." -ForegroundColor Yellow
 }
 
-Write-Host "Installing Node.js dependencies..." -ForegroundColor Cyan
+Write-Host "Installing application dependencies..." -ForegroundColor Cyan
 npm install
+if ($LASTEXITCODE -ne 0) {
+    throw "npm install failed. Fix the reported dependency error before starting the app."
+}
 
-Write-Host "Setup complete. Run .\start.ps1 to start LocalGrowth OS." -ForegroundColor Green
+Write-Host ""
+Write-Host "Setup complete. The app uses its embedded local PGlite database; Docker/PostgreSQL is not required by the current runtime." -ForegroundColor Green
+Write-Host "Run .\start.ps1 to start LocalGrowth OS." -ForegroundColor Green
