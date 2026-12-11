@@ -505,15 +505,13 @@ router.post(
         res.status(404).json({ error: 'Invoice not found.' });
         return;
       }
-      if (!matchesInvoiceCurrency(inv.currency, currency)) {
-        if (!inv.currency) {
+      if (!inv.currency) {
         res.status(409).json({ error: 'This legacy invoice has no recorded currency. Create a new invoice with an explicit currency before accepting online payment.' });
         return;
       }
-      if (inv.currency !== currency) {
+      if (!matchesInvoiceCurrency(inv.currency, currency)) {
         res.status(409).json({ error: 'Checkout currency must match the invoice currency.' });
         return;
-        }
       }
 
       const creds = await getOrgPaystackCredentials(orgId);
