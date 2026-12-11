@@ -85,3 +85,22 @@ export function summariseBankReconciliation(
     };
   });
 }
+
+export function summariseExpensesByCategory(
+  expenses: RecordedExpenseForCashMovement[],
+  start: Date,
+  end: Date,
+) {
+  const grouped = new Map<string, { category: string; currency: ReportCurrency; amountCents: number; count: number }>();
+  for (const expense of expenses as Array<RecordedExpenseForCashMovement & { category?: string }>) {
+    if (expense.expenseDate < start || expense.expenseDate > end) continue;
+    if (expense.currency !== 'USD' && expense.currency !== 'KES') continue;
+    const category = (expense.category ?? 'OTHER').trim() || 'OTHER';
+    const key = category + '|' + expense.currency;
+    const row = grouped.get(key) ?? { category, currency: expense.currency, amountCents: 0, count: 0 };
+    row.amountCents += expense.amountCents;
+    row.count += 1;
+    grouped.set(key, row);
+  }
+  return Array.from(grouped.values()).sort((a, b) => a.currency.localeCompare(b.currency) || b.amountCents - a.amountCents || a.category.localeCompare(b.category));
+}
