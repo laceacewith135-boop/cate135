@@ -274,3 +274,6 @@ The existing application has a broad set of agency modules and is being improved
 - Added pure helper tests for monthly cash movement, date-window filtering, expense category totals, currency separation, and bank reconciliation status.
 
 **Accounting interpretation:** The monthly movement is an operational cash proxy derived from paid invoices and recorded expenses. It is not a bank-derived statement of cash flows, accrual-basis profit and loss, trial balance, or statutory financial statement. The bank reconciliation sheet summarizes imported statement lines and does not imply that all bank transactions have been matched. Legacy invoices with unknown currency remain separately disclosed and are excluded from USD/KES totals. CRM pipeline values remain in a separate, unspecified currency because the existing deal schema has no currency field. Recurring invoice totals are not normalized for billing frequency.
+
+- Period revenue and monthly recorded inflows now require an actual invoice paid date. Paid invoices with missing payment dates are excluded from period totals and disclosed separately by currency, rather than being assigned to their creation date.
+- CRM pipeline and won-deal values are labeled as currency-unspecified in the report UI and exports; they are not presented as USD until the deal schema supports an explicit currency.
