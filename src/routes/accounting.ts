@@ -70,6 +70,11 @@ function parseAsOf(value: unknown): Date | null {
   return Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== value ? null : date;
 }
 
+function isClosedAccountingPeriodError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  return message.includes('ACCOUNTING_PERIOD_CLOSED');
+}
+
 async function ensureDefaultAccounts(organizationId: number) {
   await db.insert(chartOfAccounts).values(DEFAULT_ACCOUNTS.map((account) => ({
     ...account,
@@ -365,6 +370,7 @@ router.post('/journal-entries', requireModuleAccess('payments', 'write'), requir
     });
     res.status(201).json({ entry: result, totals: validation });
   } catch (error) {
+    if (isClosedAccountingPeriodError(error)) { res.status(409).json({ error: 'This journal date falls inside a closed accounting period. Reopen the period with an authorized administrator before posting.' }); return; }
     console.error('Post journal entry failed:', error);
     res.status(500).json({ error: 'Could not post journal entry. No partial journal was saved.' });
   }
@@ -455,6 +461,7 @@ router.post('/journal-entries/:entryId/reverse', requireModuleAccess('payments',
     }
     res.status(201).json({ reversal: result, totals: validation });
   } catch (error) {
+    if (isClosedAccountingPeriodError(error)) { res.status(409).json({ error: 'The reversal date falls inside a closed accounting period. Reopen the period with an authorized administrator before posting.' }); return; }
     console.error('Reverse journal entry failed:', error);
     res.status(500).json({ error: 'Could not reverse this journal entry. The original entry was not changed.' });
   }
@@ -540,6 +547,7 @@ router.post('/journal-entries/post-expense/:expenseId', requireModuleAccess('pay
     }
     res.status(201).json({ entry, alreadyPosted: false });
   } catch (error) {
+    if (isClosedAccountingPeriodError(error)) { res.status(409).json({ error: 'The expense date falls inside a closed accounting period. Reopen the period before posting.' }); return; }
     console.error('Post expense to ledger failed:', error);
     res.status(500).json({ error: 'Could not post this expense to the ledger. No partial journal was saved.' });
   }
@@ -669,6 +677,7 @@ router.post('/journal-entries/post-invoice/:invoiceId', requireModuleAccess('pay
     }
     res.status(201).json({ entry, alreadyPosted: false });
   } catch (error) {
+    if (isClosedAccountingPeriodError(error)) { res.status(409).json({ error: 'The invoice date falls inside a closed accounting period. Reopen the period before posting.' }); return; }
     console.error('Post invoice to ledger failed:', error);
     res.status(500).json({ error: 'Could not post this invoice to the ledger. No partial journal was saved.' });
   }
@@ -772,6 +781,7 @@ router.post('/journal-entries/post-payment/:transactionId', requireModuleAccess(
     }
     res.status(201).json({ entry, alreadyPosted: false });
   } catch (error) {
+    if (isClosedAccountingPeriodError(error)) { res.status(409).json({ error: 'The payment date falls inside a closed accounting period. Reopen the period before posting.' }); return; }
     console.error('Post Paystack payment to ledger failed:', error);
     res.status(500).json({ error: 'Could not post this payment to the ledger. No partial journal was saved.' });
   }
@@ -906,6 +916,7 @@ router.post('/manual-receipts', requireModuleAccess('payments', 'write'), requir
     });
     res.status(201).json(created);
   } catch (error) {
+    if (isClosedAccountingPeriodError(error)) { res.status(409).json({ error: 'The receipt date falls inside a closed accounting period. Reopen the period before recording it.' }); return; }
     if (error instanceof Error && error.message === 'RECEIPT_REFERENCE_CONFLICT') {
       res.status(409).json({ error: 'This receipt reference already exists. Use a unique receipt number.' });
       return;
