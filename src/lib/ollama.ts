@@ -23,7 +23,7 @@ export function getConfiguredOllamaModel(): string {
 
 export function sanitizeOllamaModelName(rawModel?: string | null): string {
   const candidate = (rawModel || '').trim();
-  if (!candidate || candidate === 'zero-token-cloud' || candidate === 'qwen3:4b') {
+  if (!candidate || candidate === 'zero-token-cloud') {
     return getConfiguredOllamaModel();
   }
   if (!MODEL_NAME_REGEX.test(candidate)) {
