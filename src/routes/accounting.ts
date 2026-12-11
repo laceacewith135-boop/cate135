@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { db } from '../db/index.ts';
 import { chartOfAccounts, expenses, journalEntries, journalEntryLines } from '../db/schema.ts';
 import { calculateTrialBalance, validateJournalLines } from '../lib/general-ledger.ts';
+import { getExpensePostingAccounts } from '../lib/expense-posting.ts';
 import {
   type AuthRequest,
   requireAuth,
@@ -185,15 +186,8 @@ router.post('/journal-entries/post-expense/:expenseId', requireModuleAccess('pay
       res.status(400).json({ error: 'This expense has an invalid amount or currency and cannot be posted.' });
       return;
     }
-    const expenseCodes: Record<string, string> = {
-      ADVERTISING: '5000', SOFTWARE: '5100', PAYROLL: '5200', CONTRACTORS: '5300',
-      TRAVEL: '5400', OFFICE: '5500', EQUIPMENT: '5600', TAXES: '5700',
-      FEES: '5800', OTHER: '5900',
-    };
-    const expenseCode = expenseCodes[expense.category];
-    const cashCode = expense.paymentMethod === 'CASH' ? '1000'
-      : ['CARD', 'BANK_TRANSFER', 'MOBILE_MONEY'].includes(expense.paymentMethod) ? '1010' : null;
-    if (!expenseCode || !cashCode) {
+    const postingAccounts = getExpensePostingAccounts(expense.category, expense.paymentMethod);
+    if (!postingAccounts) {
       res.status(400).json({ error: 'Choose a supported expense category and payment method (Cash, Card, Bank Transfer or Mobile Money) before posting.' });
       return;
     }
@@ -209,11 +203,11 @@ router.post('/journal-entries/post-expense/:expenseId', requireModuleAccess('pay
     }
     const accounts = await db.select().from(chartOfAccounts).where(and(
       eq(chartOfAccounts.organizationId, organizationId),
-      inArray(chartOfAccounts.code, [expenseCode, cashCode]),
+      inArray(chartOfAccounts.code, [postingAccounts.expenseCode, postingAccounts.paymentCode]),
       eq(chartOfAccounts.isActive, true),
     ));
-    const expenseAccount = accounts.find((account) => account.code === expenseCode);
-    const cashAccount = accounts.find((account) => account.code === cashCode);
+    const expenseAccount = accounts.find((account) => account.code === postingAccounts.expenseCode);
+    const cashAccount = accounts.find((account) => account.code === postingAccounts.paymentCode);
     if (!expenseAccount || !cashAccount) {
       res.status(409).json({ error: 'The required chart-of-accounts entries are unavailable or inactive.' });
       return;
