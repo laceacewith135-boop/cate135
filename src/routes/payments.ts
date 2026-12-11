@@ -308,15 +308,14 @@ router.get('/', requireAuth, requireOrganization, async (req: AuthRequest, res) 
       orgContacts.map((c) => [c.id, `${c.firstName} ${c.lastName}`.trim()]),
     );
 
-    const totalCollectedCents = allInvoices
-      .filter((i) => i.status === 'PAID')
-      .reduce((s, i) => s + i.amountCents, 0);
-    const mrrCents = allInvoices
-      .filter((i) => i.status === 'PAID' && i.isRecurring)
-      .reduce((s, i) => s + i.amountCents, 0);
-    const outstandingCents = allInvoices
-      .filter((i) => i.status === 'SENT' || i.status === 'OVERDUE')
-      .reduce((s, i) => s + i.amountCents, 0);
+    const byCurrency = (rows: Array<{ amountCents: number; currency: string | null }>) => ({
+      USD: rows.filter((row) => row.currency === 'USD').reduce((sum, row) => sum + row.amountCents, 0),
+      KES: rows.filter((row) => row.currency === 'KES').reduce((sum, row) => sum + row.amountCents, 0),
+      unclassified: rows.filter((row) => !row.currency).reduce((sum, row) => sum + row.amountCents, 0),
+    });
+    const totalCollectedByCurrency = byCurrency(allInvoices.filter((i) => i.status === 'PAID'));
+    const mrrByCurrency = byCurrency(allInvoices.filter((i) => i.status === 'PAID' && i.isRecurring));
+    const outstandingByCurrency = byCurrency(allInvoices.filter((i) => i.status === 'SENT' || i.status === 'OVERDUE'));
     const overdueCount = allInvoices.filter((i) => i.status === 'OVERDUE').length;
     const draftCount = allInvoices.filter((i) => i.status === 'DRAFT').length;
 
@@ -341,12 +340,13 @@ router.get('/', requireAuth, requireOrganization, async (req: AuthRequest, res) 
 
     res.json({
       summary: {
-        totalCollectedCents,
-        mrrCents,
-        outstandingCents,
+        totalCollectedByCurrency,
+        mrrByCurrency,
+        outstandingByCurrency,
+        unclassifiedInvoiceCount: allInvoices.filter((i) => !i.currency).length,
         overdueCount,
         draftCount,
-        paystackTotalCollected: successfulTxs.reduce((s, t) => s + t.amountCents, 0),
+        paystackTotalCollectedByCurrency: byCurrency(successfulTxs),
         paystackSuccessCount: successfulTxs.length,
         paystackPendingCount: pendingTxs.length,
         paystackFailedCount: failedTxs.length,
