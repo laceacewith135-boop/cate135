@@ -290,3 +290,13 @@ The existing application has a broad set of agency modules and is being improved
 - Added unit tests for balanced/unbalanced journals, invalid lines, amount safety, and currency-separated trial balances.
 
 **Current scope and accounting controls:** This is a manual double-entry foundation, not yet an automated posting engine. Existing invoices, Paystack payments, expenses, and bank matches are not automatically journalized, so the trial balance only reflects journal entries explicitly posted by an authorized user. No opening balances are imported or inferred. Users must enter opening balances with a balanced journal and appropriate supporting records. There is not yet a custom-account editor, period locking, approvals, tax handling, bank-to-ledger auto-posting, financial statements, or reversal workflow UI. The API is append-only and a reversing entry can be posted manually, but reversal linkage is not yet tracked.
+
+## Controlled expense-to-ledger posting
+
+- Expense records can be posted explicitly from Payments > Expenses; nothing is auto-posted in the background and historic expenses are not silently imported.
+- Posting creates a balanced journal: debit the category-mapped expense account and credit Cash on Hand for cash payments or Bank for card, bank-transfer and mobile-money payments.
+- Unsupported/uncategorized payment methods are rejected rather than guessed. Currency and source workspace are preserved.
+- Journal entries carry source type and source ID, protected by a unique organization/source index so the same expense cannot be posted twice, including concurrent requests.
+- The Expenses list shows the generated journal number. Once posted, the source expense cannot be edited or deleted; corrections must be made with a separate correcting journal entry so the ledger is not silently changed.
+- This is a simple cash-payment classification: card, bank transfer and mobile money all credit the generic Bank account. It does not yet select a specific bank account, create Payables for unpaid expenses, or automatically post invoices/payment receipts.
+- Tests cover category mappings, payment-account selection, and rejection of unsupported classifications.
