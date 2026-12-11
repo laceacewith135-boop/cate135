@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { matchesPaystackTransaction } from '../src/lib/paystack.ts';
+import { matchesInvoiceCurrency, matchesPaystackTransaction } from '../src/lib/paystack.ts';
 
 const expected = {
   reference: 'lg_12_inv_34_1730000000000',
@@ -17,4 +17,14 @@ test('Paystack transaction must match the exact reference, amount and currency',
   assert.equal(matchesPaystackTransaction(expected, { ...expected, reference: 'other-ref' }), false);
   assert.equal(matchesPaystackTransaction(expected, { ...expected, amountCents: 12500.5 }), false);
   assert.equal(matchesPaystackTransaction(expected, { ...expected, reference: '' }), false);
+});
+
+
+test('Paystack checkout currency must match the persisted invoice currency', () => {
+  assert.equal(matchesInvoiceCurrency('KES', 'KES'), true);
+  assert.equal(matchesInvoiceCurrency('USD', 'USD'), true);
+  assert.equal(matchesInvoiceCurrency('KES', 'USD'), false);
+  assert.equal(matchesInvoiceCurrency('USD', 'KES'), false);
+  assert.equal(matchesInvoiceCurrency(null, 'KES'), false);
+  assert.equal(matchesInvoiceCurrency(null, 'USD'), false);
 });
