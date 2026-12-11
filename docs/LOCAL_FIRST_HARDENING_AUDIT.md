@@ -176,3 +176,24 @@ The existing application has a broad set of agency modules and is being improved
 **Tests added:** `tests/paystack.test.ts` covers exact matches, case-normalized currency, under/overpayment, wrong currency, wrong reference and non-integer amounts.
 
 **Verification still required:** Run the full test suite and exercise Paystack test-mode success, failure, duplicate webhook and mismatched amount/currency cases against a sandbox account. Verify raw-body signature handling with the actual Express middleware.
+
+
+### P1 — Financial scope is currently invoicing, not full accounting
+
+**Files reviewed:** `src/db/schema.ts`, `src/routes/payments.ts`, `src/routes/reports.ts`
+
+**Finding:** The current data model includes invoices, service packages and payment transactions, but there is no expense table or expense API route. The reporting endpoint computes paid invoice revenue and pipeline metrics; it does not produce an expense ledger, profit/loss statement, cash-flow statement, bank reconciliation or tax summary. The reported recurring revenue is a simple sum of paid invoices marked recurring; it does not normalize monthly versus quarterly billing intervals.
+
+**Release/product implication:** Do not describe the current finance area as complete accounting or cash-flow management. It is an invoicing/payment tracker with basic revenue analytics.
+
+**Next implementation phase:** Add organization-scoped expense records, categories, dates, payment methods and receipt references; build expense CRUD and role checks; then produce a period-based income/expense/profit report. Before implementing bank reconciliation or tax calculations, define the supported currencies, accounting basis, tax jurisdiction and reconciliation workflow.
+
+### P1 — Invoice currency is not stored on the invoice
+
+**Files reviewed:** `src/db/schema.ts`, `src/routes/payments.ts`
+
+**Finding:** Invoice amounts are stored as integer minor units but the invoice schema has no currency field. Paystack checkout accepts a separate USD/KES currency parameter at initialization. This means the same stored amount could be interpreted in different currencies at checkout.
+
+**Release/product implication:** Do not use the payment gateway for live collection until invoice currency is explicit and checkout currency is constrained to the invoice's stored currency.
+
+**Next implementation phase:** Add a currency code to invoices with a safe migration default for existing records, expose it in create/update/read flows, and remove the independent checkout currency choice or validate it against the invoice. Test USD and KES invoices separately in Paystack test mode.
