@@ -584,8 +584,13 @@ router.get('/paystack/verify/:reference', requireAuth, requireOrganization, asyn
       .where(and(eq(paymentTransactions.reference, reference), eq(paymentTransactions.organizationId, orgId)))
       .limit(1);
 
+    if (!tx) {
+      res.status(404).json({ error: 'Payment transaction not found in this workspace.' });
+      return;
+    }
+
     if (verification.status === 'success') {
-      if (tx && !matchesPaystackTransaction(
+      if (!matchesPaystackTransaction(
         { reference: tx.reference, amountCents: tx.amountCents, currency: tx.currency },
         { reference: verification.reference, amountCents: verification.amountCents, currency: verification.currency },
       )) {
