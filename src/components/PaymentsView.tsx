@@ -35,6 +35,8 @@ interface InvoiceRow {
   postedJournalEntryNumber?: string | null;
 }
 
+interface SupplierRow { id:number; name:string; contactName:string; email:string; phone:string; taxNumber:string; address:string; notes:string; isActive:boolean; }
+interface VendorBillRow { id:number; supplierId:number; supplierName:string; billNumber:string; description:string; amountCents:number; currency:'KES'|'USD'; billDate:string; dueAt:string; status:string; paidCents:number; outstandingCents:number; daysOverdue:number; }
 interface ExpenseRow {
   id: number; description: string; category: string; amountCents: number;
   currency: 'USD' | 'KES'; expenseDate: string; paymentMethod: string;
@@ -140,11 +142,19 @@ function formatDate(iso: string | null): string {
 }
 
 export function PaymentsView({ activeOrg, activeRole, onNotify }: PaymentsViewProps) {
-  const [tab, setTab] = useState<'invoices' | 'packages' | 'transactions' | 'expenses' | 'reconciliation' | 'accounting' | 'statements'>('invoices');
+  const [tab, setTab] = useState<'invoices' | 'packages' | 'transactions' | 'expenses' | 'payables' | 'reconciliation' | 'accounting' | 'statements'>('invoices');
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
   const [loading, setLoading] = useState(true);
   const [data, setData] = useState<PaymentsPayload | null>(null);
   const [expenses, setExpenses] = useState<ExpenseRow[]>([]);
+  const [suppliers, setSuppliers] = useState<SupplierRow[]>([]);
+  const [vendorBills, setVendorBills] = useState<VendorBillRow[]>([]);
+  const [payablesLoading, setPayablesLoading] = useState(false);
+  const [supplierFormOpen, setSupplierFormOpen] = useState(false);
+  const [billFormOpen, setBillFormOpen] = useState(false);
+  const [payableSaving, setPayableSaving] = useState(false);
+  const [supplierForm, setSupplierForm] = useState({name:'',contactName:'',email:'',phone:'',taxNumber:'',address:'',notes:''});
+  const [billForm, setBillForm] = useState({supplierId:'',billNumber:'',description:'',amount:'',currency:'KES' as 'KES'|'USD',billDate:new Date().toISOString().slice(0,10),dueAt:new Date().toISOString().slice(0,10),notes:''});
   const [chartAccounts, setChartAccounts] = useState<ChartAccountRow[]>([]);
   const [customAccountSaving, setCustomAccountSaving] = useState(false);
   const [customAccountForm, setCustomAccountForm] = useState({ code: '', name: '', accountType: 'EXPENSE' as 'ASSET' | 'LIABILITY' | 'EQUITY' | 'REVENUE' | 'EXPENSE' });
@@ -439,6 +449,64 @@ export function PaymentsView({ activeOrg, activeRole, onNotify }: PaymentsViewPr
     } finally {
       setJournalSaving(false);
     }
+  }
+
+  const loadPayables = useCallback(async () => {
+    setPayablesLoading(true);
+    try {
+      const [supplierResult, billResult] = await Promise.all([
+        apiRequest<{suppliers:SupplierRow[]}>('/api/payables/suppliers'),
+        apiRequest<{bills:VendorBillRow[]}>('/api/payables/bills'),
+      ]);
+      setSuppliers(supplierResult.suppliers);
+      setVendorBills(billResult.bills);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Could not load accounts payable.', 'error');
+    } finally { setPayablesLoading(false); }
+  }, [activeOrg.id, onNotify]);
+
+  useEffect(() => { if (tab === 'payables') loadPayables(); }, [tab, loadPayables]);
+
+  async function saveSupplier(event: FormEvent) {
+    event.preventDefault(); setPayableSaving(true);
+    try {
+      await apiRequest('/api/payables/suppliers', {method:'POST',body:JSON.stringify(supplierForm)});
+      setSupplierForm({name:'',contactName:'',email:'',phone:'',taxNumber:'',address:'',notes:''});
+      setSupplierFormOpen(false); await loadPayables(); onNotify('Supplier saved.', 'success');
+    } catch(err) { onNotify(err instanceof Error ? err.message : 'Could not save supplier.', 'error'); }
+    finally { setPayableSaving(false); }
+  }
+
+  async function saveVendorBill(event: FormEvent) {
+    event.preventDefault();
+    const amount=Number(billForm.amount);
+    if(!Number.isFinite(amount)||amount<=0){onNotify('Enter a valid bill amount.','error');return;}
+    setPayableSaving(true);
+    try {
+      await apiRequest('/api/payables/bills',{method:'POST',body:JSON.stringify({...billForm,supplierId:Number(billForm.supplierId),amountCents:Math.round(amount*100)})});
+      setBillForm({...billForm,billNumber:'',description:'',amount:'',notes:''});
+      setBillFormOpen(false); await loadPayables(); onNotify('Supplier bill recorded. It is not yet posted to the general ledger.','success');
+    } catch(err) { onNotify(err instanceof Error ? err.message : 'Could not save supplier bill.', 'error'); }
+    finally { setPayableSaving(false); }
+  }
+
+  async function recordVendorBillPayment(bill: VendorBillRow) {
+    const amount=window.prompt('Payment amount ('+bill.currency+'). Outstanding: '+formatCurrency(bill.outstandingCents,bill.currency));
+    if(amount===null)return;
+    const numeric=Number(amount);
+    if(!Number.isFinite(numeric)||numeric<=0){onNotify('Enter a valid positive payment amount.','error');return;}
+    const reference=window.prompt('Payment reference (e.g. MPESA or bank reference):');
+    if(!reference)return;
+    const paymentMethod=window.prompt('Method: CASH, BANK_TRANSFER, CARD or MOBILE_MONEY','BANK_TRANSFER');
+    if(!paymentMethod)return;
+    const method=paymentMethod.toUpperCase();
+    if(!['CASH','BANK_TRANSFER','CARD','MOBILE_MONEY'].includes(method)){onNotify('Choose a supported payment method.','error');return;}
+    setPayableSaving(true);
+    try {
+      await apiRequest('/api/payables/bills/'+bill.id+'/payments',{method:'POST',body:JSON.stringify({reference,amountCents:Math.round(numeric*100),currency:bill.currency,paymentMethod:method,paidAt:new Date().toISOString().slice(0,10),notes:''})});
+      await loadPayables(); onNotify('Bill payment recorded. Ledger posting is a separate step not yet enabled for supplier bills.','success');
+    } catch(err) { onNotify(err instanceof Error ? err.message : 'Could not record bill payment.','error'); }
+    finally { setPayableSaving(false); }
   }
 
   const loadExpenses = useCallback(async () => {
@@ -833,6 +901,7 @@ export function PaymentsView({ activeOrg, activeRole, onNotify }: PaymentsViewPr
                 { value: 'transactions', label: 'Transactions' },
                 { value: 'packages', label: 'Service Packages' },
                 { value: 'expenses', label: 'Expenses' },
+                { value: 'payables', label: 'Suppliers & Bills' },
                 { value: 'reconciliation', label: 'Bank Reconciliation' },
                 { value: 'accounting', label: 'General Ledger' },
                 { value: 'statements', label: 'Financial Statements' },
@@ -856,6 +925,7 @@ export function PaymentsView({ activeOrg, activeRole, onNotify }: PaymentsViewPr
             {tab === 'reconciliation' && canManage && (
               <button type="button" onClick={() => setAccountFormOpen((open) => !open)} className="h-9 px-3.5 rounded-lg bg-blue-600 text-white text-xs font-semibold"><Plus className="w-3.5 h-3.5 inline mr-1" />Add Bank Account</button>
             )}
+            {tab === 'payables' && canManage && <><button type="button" onClick={()=>setSupplierFormOpen(v=>!v)} className="h-9 px-3 rounded-lg border text-xs">Add Supplier</button><button type="button" onClick={()=>setBillFormOpen(v=>!v)} className="h-9 px-3 rounded-lg bg-blue-600 text-white text-xs">New Bill</button></>}
             {tab === 'expenses' && canManage && (
               <button type="button" onClick={() => setExpenseFormOpen(true)} className="h-9 px-3.5 rounded-lg bg-blue-600 text-white text-xs font-semibold"><Plus className="w-3.5 h-3.5 inline mr-1" />Record Expense</button>
             )}
@@ -1222,6 +1292,41 @@ export function PaymentsView({ activeOrg, activeRole, onNotify }: PaymentsViewPr
           {expensesLoading ? <div className="p-8 text-center text-xs text-slate-500">Loading expenses…</div> : expenses.length===0 ? <div className="p-10 text-center text-xs text-slate-500">No expenses recorded yet.</div> : (
             <div className="overflow-x-auto"><table className="w-full text-left"><thead><tr className="bg-slate-50 text-[11px] text-slate-600"><th className="p-3">Date</th><th className="p-3">Description</th><th className="p-3">Category</th><th className="p-3">Vendor</th><th className="p-3">Amount</th><th className="p-3">Method</th>{canManage&&<th className="p-3">Actions</th>}</tr></thead><tbody className="divide-y divide-slate-100 text-xs">{expenses.map(exp=><tr key={exp.id}><td className="p-3 whitespace-nowrap">{formatDate(exp.expenseDate)}</td><td className="p-3 font-medium text-slate-900">{exp.description}</td><td className="p-3">{exp.category}</td><td className="p-3">{exp.vendor||'—'}</td><td className="p-3 font-semibold tabular-nums">{formatCurrency(exp.amountCents,exp.currency)}</td><td className="p-3">{exp.paymentMethod.replace('_',' ')}</td>{canManage&&<td className="p-3 whitespace-nowrap">{exp.postedJournalEntryNumber ? <span className="text-emerald-700 font-medium">Posted · {exp.postedJournalEntryNumber}</span> : <><button type="button" onClick={()=>postExpenseToLedger(exp.id)} className="text-blue-700 font-medium mr-3">Post to ledger</button><button type="button" onClick={()=>deleteExpense(exp.id)} className="text-red-600">Delete</button></>}</td>}</tr>)}</tbody></table></div>
           )}
+        </section>
+      ) : tab === 'payables' ? (
+        <section className="space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {(['KES','USD'] as const).map(currency=>{const rows=vendorBills.filter(b=>b.currency===currency&&b.status!=='VOID');const outstanding=rows.reduce((n,b)=>n+b.outstandingCents,0);const overdue=rows.filter(b=>b.daysOverdue>0).reduce((n,b)=>n+b.outstandingCents,0);return <div key={currency} className="bg-white border rounded-xl p-4"><div className="text-xs font-semibold text-slate-600">{currency} Payables</div><div className="text-xl font-bold mt-2">{formatCurrency(outstanding,currency)}</div><div className="text-[11px] text-slate-500 mt-1">Outstanding · overdue {formatCurrency(overdue,currency)}</div></div>;})}
+          </div>
+          <div className="bg-white border rounded-xl p-4">
+            <div className="flex items-center justify-between"><div><h2 className="text-sm font-semibold">Supplier Directory</h2><p className="text-xs text-slate-500 mt-1">Workspace-scoped supplier contact records.</p></div><button type="button" onClick={loadPayables} className="text-xs text-blue-700">Refresh</button></div>
+            {supplierFormOpen&&canManage&&<form onSubmit={saveSupplier} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 border rounded-lg p-3 mt-3">
+              <input required minLength={2} placeholder="Supplier / company name" value={supplierForm.name} onChange={e=>setSupplierForm({...supplierForm,name:e.target.value})} className="h-9 border rounded px-2 text-xs"/>
+              <input placeholder="Contact person" value={supplierForm.contactName} onChange={e=>setSupplierForm({...supplierForm,contactName:e.target.value})} className="h-9 border rounded px-2 text-xs"/>
+              <input type="email" placeholder="Email" value={supplierForm.email} onChange={e=>setSupplierForm({...supplierForm,email:e.target.value})} className="h-9 border rounded px-2 text-xs"/>
+              <input placeholder="Phone" value={supplierForm.phone} onChange={e=>setSupplierForm({...supplierForm,phone:e.target.value})} className="h-9 border rounded px-2 text-xs"/>
+              <input placeholder="Tax / PIN number" value={supplierForm.taxNumber} onChange={e=>setSupplierForm({...supplierForm,taxNumber:e.target.value})} className="h-9 border rounded px-2 text-xs"/>
+              <input placeholder="Address" value={supplierForm.address} onChange={e=>setSupplierForm({...supplierForm,address:e.target.value})} className="h-9 border rounded px-2 text-xs"/>
+              <div className="sm:col-span-2 lg:col-span-3 flex justify-end gap-2"><button type="button" onClick={()=>setSupplierFormOpen(false)} className="h-8 px-3 border rounded text-xs">Cancel</button><button disabled={payableSaving} className="h-8 px-3 bg-blue-600 text-white rounded text-xs">Save Supplier</button></div>
+            </form>}
+            {suppliers.length===0?<p className="text-xs text-slate-500 py-5">No suppliers yet. Add your first supplier to record a bill.</p>:<div className="overflow-x-auto mt-3"><table className="w-full text-left"><thead><tr className="text-[11px] text-slate-500 bg-slate-50"><th className="p-2">Supplier</th><th className="p-2">Contact</th><th className="p-2">Email</th><th className="p-2">Phone</th><th className="p-2">Status</th></tr></thead><tbody className="divide-y text-xs">{suppliers.map(v=><tr key={v.id}><td className="p-2 font-medium">{v.name}</td><td className="p-2">{v.contactName||'—'}</td><td className="p-2">{v.email||'—'}</td><td className="p-2">{v.phone||'—'}</td><td className="p-2">{v.isActive?'Active':'Inactive'}</td></tr>)}</tbody></table></div>}
+          </div>
+          <div className="bg-white border rounded-xl p-4">
+            <div><h2 className="text-sm font-semibold">Accounts Payable · Supplier Bills</h2><p className="text-xs text-slate-500 mt-1">Outstanding amounts and overdue age are calculated per currency. Bill payments are recorded separately.</p></div>
+            {billFormOpen&&canManage&&<form onSubmit={saveVendorBill} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 border rounded-lg p-3 mt-3">
+              <select required value={billForm.supplierId} onChange={e=>setBillForm({...billForm,supplierId:e.target.value})} className="h-9 border rounded px-2 text-xs"><option value="">Select supplier</option>{suppliers.filter(v=>v.isActive).map(v=><option key={v.id} value={v.id}>{v.name}</option>)}</select>
+              <input required placeholder="Supplier bill number" value={billForm.billNumber} onChange={e=>setBillForm({...billForm,billNumber:e.target.value})} className="h-9 border rounded px-2 text-xs"/>
+              <input required placeholder="Description" value={billForm.description} onChange={e=>setBillForm({...billForm,description:e.target.value})} className="h-9 border rounded px-2 text-xs"/>
+              <input required type="number" min="0.01" step="0.01" placeholder="Amount" value={billForm.amount} onChange={e=>setBillForm({...billForm,amount:e.target.value})} className="h-9 border rounded px-2 text-xs"/>
+              <select value={billForm.currency} onChange={e=>setBillForm({...billForm,currency:e.target.value as 'KES'|'USD'})} className="h-9 border rounded px-2 text-xs"><option>KES</option><option>USD</option></select>
+              <label className="text-[10px] text-slate-500">Bill date<input required type="date" value={billForm.billDate} onChange={e=>setBillForm({...billForm,billDate:e.target.value})} className="block h-9 w-full border rounded px-2 text-xs"/></label>
+              <label className="text-[10px] text-slate-500">Due date<input required type="date" value={billForm.dueAt} onChange={e=>setBillForm({...billForm,dueAt:e.target.value})} className="block h-9 w-full border rounded px-2 text-xs"/></label>
+              <input placeholder="Notes (optional)" value={billForm.notes} onChange={e=>setBillForm({...billForm,notes:e.target.value})} className="h-9 border rounded px-2 text-xs"/>
+              <div className="sm:col-span-2 lg:col-span-3 flex justify-end gap-2"><button type="button" onClick={()=>setBillFormOpen(false)} className="h-8 px-3 border rounded text-xs">Cancel</button><button disabled={payableSaving||!suppliers.some(v=>v.id===Number(billForm.supplierId)&&v.isActive)} className="h-8 px-3 bg-blue-600 text-white rounded text-xs">Save Bill</button></div>
+            </form>}
+            {payablesLoading?<p className="text-xs text-slate-500 py-8 text-center">Loading supplier bills…</p>:vendorBills.length===0?<p className="text-xs text-slate-500 py-8 text-center">No supplier bills recorded yet.</p>:<div className="overflow-x-auto mt-3"><table className="w-full text-left"><thead><tr className="bg-slate-50 text-[11px] text-slate-500"><th className="p-2">Due</th><th className="p-2">Supplier / Bill</th><th className="p-2">Amount</th><th className="p-2">Paid</th><th className="p-2">Outstanding</th><th className="p-2">Age</th>{canManage&&<th className="p-2">Action</th>}</tr></thead><tbody className="divide-y text-xs">{vendorBills.map(b=><tr key={b.id}><td className="p-2 whitespace-nowrap">{formatDate(b.dueAt)}</td><td className="p-2"><div className="font-medium">{b.supplierName}</div><div className="text-[10px] text-slate-500">{b.billNumber} · {b.description}</div></td><td className="p-2 tabular-nums">{formatCurrency(b.amountCents,b.currency)}</td><td className="p-2 tabular-nums">{formatCurrency(b.paidCents,b.currency)}</td><td className="p-2 font-semibold tabular-nums">{formatCurrency(b.outstandingCents,b.currency)}</td><td className="p-2">{b.daysOverdue>0?<span className="text-rose-700">{b.daysOverdue} days overdue</span>:b.status==='PAID'?'Paid':b.status==='VOID'?'Void':'Not overdue'}</td>{canManage&&<td className="p-2">{b.outstandingCents>0&&b.status!=='VOID'?<button disabled={payableSaving} type="button" onClick={()=>recordVendorBillPayment(b)} className="text-blue-700 font-medium">Record payment</button>:<span className="text-emerald-700">Settled</span>}</td>}</tr>)}</tbody></table></div>}
+            <p className="text-[10px] text-amber-800 bg-amber-50 rounded p-3 mt-3">Important: supplier bills and payments are currently operational records only. They are not yet posted to the General Ledger, so financial statements will not include them until ledger posting is implemented and verified.</p>
+          </div>
         </section>
       ) : tab === 'reconciliation' ? (
         <section className="space-y-4">
