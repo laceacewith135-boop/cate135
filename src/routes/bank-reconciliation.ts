@@ -183,11 +183,14 @@ router.post('/transactions/:id/match', requireModuleAccess('payments', 'write'),
       debitCents: journalEntryLines.debitCents,
       creditCents: journalEntryLines.creditCents,
     }).from(journalEntryLines)
-      .innerJoin(chartOfAccounts, eq(journalEntryLines.accountId, chartOfAccounts.id))
+      .innerJoin(chartOfAccounts, and(
+        eq(journalEntryLines.accountId, chartOfAccounts.id),
+        eq(journalEntryLines.organizationId, chartOfAccounts.organizationId),
+        eq(chartOfAccounts.organizationId, req.activeOrg!.id),
+      ))
       .where(and(
         eq(journalEntryLines.organizationId, req.activeOrg!.id),
         eq(journalEntryLines.journalEntryId, postedEntry.id),
-        eq(chartOfAccounts.organizationId, req.activeOrg!.id),
       ));
     if (!ledgerPostingMatchesBankRow(
       bankMatch,
