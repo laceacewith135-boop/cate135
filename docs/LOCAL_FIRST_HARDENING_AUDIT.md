@@ -388,3 +388,14 @@ The existing application has a broad set of agency modules and is being improved
 - Reports unposted bills/payments, payment currency mismatches, invalid source records, and any control-account difference.
 - The report deliberately does not silently classify manual journals as supplier bills/payments. Manual AP journals and other adjustments can therefore appear as a difference and require review.
 - This is a control reconciliation, not a substitute for supplier statements or a full AP ageing audit. Unposted records are excluded from both sides and disclosed as exceptions.
+
+
+### P1 — Accounts Receivable subledger-to-ledger control
+
+**Files:** `src/lib/receivables.ts`, `src/routes/accounting.ts`, `src/components/PaymentsView.tsx`, `tests/receivables.test.ts`
+
+**Branch change:** Added a workspace-scoped AR control endpoint and a KES/USD comparison of posted invoices less posted successful receipts and credit notes, plus posted customer refunds, against the Accounts Receivable control account (1100). The Receivables screen now shows subledger, General Ledger and difference for each currency, plus exception counts for unposted sources, currency mismatches and invalid records. Manual AR journals and other adjustments are explicitly disclosed as possible reconciling differences.
+
+**Accounting treatment:** A refund journal debits AR and therefore increases the customer balance again. Legitimate customer credit balances (for example, a credit note issued after full payment) are retained as negative AR balances rather than silently floored at zero. The source calculation validates cumulative receipts and credits against invoice value and refunds against posted credits.
+
+**Verification still required:** Run the receivables unit tests and full CI, then exercise the endpoint against a disposable PGlite workspace containing invoices, receipts, credit notes, refunds and manual AR adjustments. Confirm tenant isolation and verify the control against the trial balance.
