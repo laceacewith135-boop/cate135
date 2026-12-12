@@ -294,7 +294,16 @@ export async function initDbSchema(): Promise<void> {
       CREATE INDEX IF NOT EXISTS idx_accounting_period_events_org_created ON accounting_period_events (organization_id, created_at DESC);
       CREATE OR REPLACE FUNCTION prevent_journal_entry_in_closed_period() RETURNS TRIGGER AS $period_guard$
       BEGIN
-        IF EXISTS (
+        IF TG_OP IN ('UPDATE', 'DELETE') AND EXISTS (
+          SELECT 1 FROM accounting_periods p
+          WHERE p.organization_id = OLD.organization_id
+            AND p.status = 'CLOSED'
+            AND OLD.entry_date >= p.period_start
+            AND OLD.entry_date < p.period_end
+        ) THEN
+          RAISE EXCEPTION 'ACCOUNTING_PERIOD_CLOSED';
+        END IF;
+        IF TG_OP IN ('INSERT', 'UPDATE') AND EXISTS (
           SELECT 1 FROM accounting_periods p
           WHERE p.organization_id = NEW.organization_id
             AND p.status = 'CLOSED'
@@ -303,14 +312,19 @@ export async function initDbSchema(): Promise<void> {
         ) THEN
           RAISE EXCEPTION 'ACCOUNTING_PERIOD_CLOSED';
         END IF;
+        IF TG_OP = 'DELETE' THEN RETURN OLD; END IF;
         RETURN NEW;
       END;
       $period_guard$ LANGUAGE plpgsql;
       DROP TRIGGER IF EXISTS trg_prevent_journal_entry_in_closed_period ON journal_entries;
       CREATE TRIGGER trg_prevent_journal_entry_in_closed_period
-        BEFORE INSERT OR UPDATE OF entry_date, organization_id ON journal_entries
+        BEFORE INSERT OR UPDATE OR DELETE ON journal_entries
         FOR EACH ROW EXECUTE FUNCTION prevent_journal_entry_in_closed_period();
       CREATE OR REPLACE FUNCTION prevent_journal_line_change_in_closed_period() RETURNS TRIGGER AS $line_period_guard$
+      DECLARE
+        entry_org INTEGER;
+        account_org INTEGER;
+        entry_date_value TIMESTAMP;
       BEGIN
         IF TG_OP IN ('UPDATE', 'DELETE') AND EXISTS (
           SELECT 1 FROM journal_entries e
@@ -323,16 +337,25 @@ export async function initDbSchema(): Promise<void> {
         ) THEN
           RAISE EXCEPTION 'ACCOUNTING_PERIOD_CLOSED';
         END IF;
-        IF TG_OP IN ('INSERT', 'UPDATE') AND EXISTS (
-          SELECT 1 FROM journal_entries e
-          INNER JOIN accounting_periods p ON p.organization_id = e.organization_id
-          WHERE e.id = NEW.journal_entry_id
-            AND e.organization_id = NEW.organization_id
-            AND p.status = 'CLOSED'
-            AND e.entry_date >= p.period_start
-            AND e.entry_date < p.period_end
-        ) THEN
-          RAISE EXCEPTION 'ACCOUNTING_PERIOD_CLOSED';
+        IF TG_OP IN ('INSERT', 'UPDATE') THEN
+          SELECT e.organization_id, e.entry_date INTO entry_org, entry_date_value
+            FROM journal_entries e WHERE e.id = NEW.journal_entry_id;
+          SELECT a.organization_id INTO account_org
+            FROM chart_of_accounts a WHERE a.id = NEW.account_id;
+          IF entry_org IS NULL OR account_org IS NULL
+            OR entry_org <> NEW.organization_id
+            OR account_org <> NEW.organization_id THEN
+            RAISE EXCEPTION 'JOURNAL_LINE_ORGANIZATION_MISMATCH';
+          END IF;
+          IF EXISTS (
+            SELECT 1 FROM accounting_periods p
+            WHERE p.organization_id = NEW.organization_id
+              AND p.status = 'CLOSED'
+              AND entry_date_value >= p.period_start
+              AND entry_date_value < p.period_end
+          ) THEN
+            RAISE EXCEPTION 'ACCOUNTING_PERIOD_CLOSED';
+          END IF;
         END IF;
         IF TG_OP = 'DELETE' THEN RETURN OLD; END IF;
         RETURN NEW;
