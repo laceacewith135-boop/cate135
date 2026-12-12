@@ -410,3 +410,16 @@ The existing application has a broad set of agency modules and is being improved
 **Important limitations:** Cash-flow classification is a direct-method approximation based on account codes/types and the current chart of accounts. It is not a bank-statement cash flow and custom asset/liability accounts may need review in the unclassified/other sections. The period trigger prevents later line edits after closure, but the close/post concurrency boundary still requires runtime testing under simultaneous transactions.
 
 **Verification still required:** Run the financial statement, accounting-period and bank reconciliation tests; run full Linux CI and Windows smoke tests; verify the new trigger on PGlite and PostgreSQL-compatible deployments; test concurrent period-close and journal-post attempts before describing period closure as race-proof.
+
+
+### P1 — Final Phase 3 accounting safeguards and verification coverage
+
+**Files:** `src/db/index.ts`, `src/routes/accounting.ts`, `src/routes/bank-reconciliation.ts`, `src/lib/receivables.ts`, `tests/accounting-period-guards.test.ts`, `tests/receivables.test.ts`
+
+**Branch changes:** Journal headers and lines in closed periods are now protected from update and deletion as well as insertion. Journal-line writes are checked at the database layer to ensure the journal header and chart-of-accounts record belong to the same workspace. Journal detail, account ledger, and bank-reconciliation account joins now explicitly scope the joined records to the active workspace. The AR control calculation also rejects refunds that exceed either posted credit notes or actual posted receipts.
+
+**Integration test added:** A fresh in-memory PGlite test initializes the application schema, creates two workspaces, proves a cross-workspace account cannot be used on a journal line, and checks that closed-period journal headers and lines cannot be edited or deleted.
+
+**Phase 3 accounting coverage now includes:** KES/USD-separated invoice and expense records; bank statement import and manual reconciliation; double-entry journals, chart of accounts and trial balance; financial statements and cash-flow reconciliation; accounting period close/reopen with audit history; customer receivables ageing and AR control; supplier bills, payments and AP control; customer statements, credit notes and refunds.
+
+**Release gate — NOT YET PASSED:** GitHub Actions must complete the latest commit successfully for automated tests, TypeScript checking, frontend build and Windows backup/restore smoke checks. The PGlite integration test must pass. The app must also be exercised with disposable sample data to compare trial balance, income statement, balance sheet, cash flow, AR and AP controls; test bank import/matching/unmatching; and verify closed-period behavior. Cash-flow classifications remain an approximation based on the current chart of accounts, not a statutory cash-flow statement. Bank reconciliation is manual review and does not automatically settle invoices. The ledger is not yet a full tax/statutory accounting package.
