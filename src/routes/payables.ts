@@ -2,7 +2,7 @@ import { and, desc, eq, inArray, sql } from 'drizzle-orm';
 import { Router } from 'express';
 import { z } from 'zod';
 import { db } from '../db/index.ts';
-import { calculateDaysOverdue, validateVendorBillPayment } from '../lib/payables.ts';
+import { calculateDaysOverdue, calculatePayablesControl, validateVendorBillPayment } from '../lib/payables.ts';
 import { suppliers, vendorBills, vendorBillPayments, chartOfAccounts, journalEntries, journalEntryLines } from '../db/schema.ts';
 import { getVendorBillExpenseCode, getVendorBillPaymentAccountCode } from '../lib/payables.ts';
 import {
