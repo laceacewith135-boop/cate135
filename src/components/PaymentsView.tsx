@@ -38,7 +38,8 @@ interface InvoiceRow {
 interface ReceivableRow { invoiceId:number; businessId:number|null; contactId:number|null; invoiceNumber:string; title:string; customerName:string; amountCents:number; paidCents:number; creditedCents?:number; outstandingCents:number; currency:'KES'|'USD'|null; dueAt:string|null; daysOverdue:number|null; agingBucket:'CURRENT'|'1_30'|'31_60'|'61_90'|'90_PLUS'|'NO_DUE_DATE'; status:string; postedJournalEntryNumber:string|null; paymentCurrencyMismatch:boolean; }
 interface CustomerStatementLine { date:string; type:'INVOICE'|'RECEIPT'|'CREDIT_NOTE'|'REFUND'; reference:string; description:string; currency:'KES'|'USD'|null; debitCents:number; creditCents:number; balanceCents:number|null; journalEntryNumber:string|null; creditNoteId?:number; refundCents?:number; }
 interface CustomerStatementPayload { customerName:string; generatedAt:string; lines:CustomerStatementLine[]; totals:Record<'KES'|'USD',{invoicedCents:number;receivedCents:number;creditedCents?:number;balanceCents:number}>; excludedUnpostedPayments:number; excludedCurrencyMismatches:number; unclassifiedInvoices:number; basis:string; }
-interface ReceivablesPayload { asOf:string; receivables:ReceivableRow[]; summary:Record<'KES'|'USD',{totalCents:number;currentCents:number;days1to30Cents:number;days31to60Cents:number;days61to90Cents:number;over90Cents:number;noDueDateCents:number;invoiceCount:number}>; unpostedCount:number; unclassifiedCurrencyCount:number; paymentCurrencyMismatchCount:number; unpostedSuccessfulPaymentCount:number; basis:string; }
+interface ReceivablesControl { KES:{subledgerCents:number;ledgerCents:number;differenceCents:number}; USD:{subledgerCents:number;ledgerCents:number;differenceCents:number}; unpostedInvoiceCount:number; unpostedReceiptCount:number; unpostedCreditNoteCount:number; unpostedRefundCount:number; currencyMismatchCount:number; invalidSourceCount:number; }
+interface ReceivablesPayload { asOf:string; receivables:ReceivableRow[]; summary:Record<'KES'|'USD',{totalCents:number;currentCents:number;days1to30Cents:number;days31to60Cents:number;days61to90Cents:number;over90Cents:number;noDueDateCents:number;invoiceCount:number}>; control:ReceivablesControl; unpostedCount:number; unclassifiedCurrencyCount:number; paymentCurrencyMismatchCount:number; unpostedSuccessfulPaymentCount:number; basis:string; }
 interface SupplierRow { id:number; name:string; contactName:string; email:string; phone:string; taxNumber:string; address:string; notes:string; isActive:boolean; }
 interface VendorBillRow { id:number; supplierId:number; supplierName:string; billNumber:string; description:string; expenseCategory:string; amountCents:number; currency:'KES'|'USD'; billDate:string; dueAt:string; status:string; paidCents:number; outstandingCents:number; daysOverdue:number; postedJournalEntryNumber?:string|null; }
 interface PayablesControlPayload { KES:{subledgerCents:number;ledgerCents:number;differenceCents:number}; USD:{subledgerCents:number;ledgerCents:number;differenceCents:number}; unpostedBillCount:number; unpostedPaymentCount:number; currencyMismatchPaymentCount:number; invalidSourceCount:number; }
@@ -616,8 +617,11 @@ export function PaymentsView({ activeOrg, activeRole, onNotify }: PaymentsViewPr
   const loadReceivables = useCallback(async () => {
     setReceivablesLoading(true);
     try {
-      const result=await apiRequest<ReceivablesPayload>('/api/accounting/receivables-aging');
-      setReceivables(result);
+      const [result, controlResult]=await Promise.all([
+        apiRequest<Omit<ReceivablesPayload,'control'>>('/api/accounting/receivables-aging'),
+        apiRequest<{control:ReceivablesControl}>('/api/accounting/receivables-control'),
+      ]);
+      setReceivables({...result,control:controlResult.control});
     } catch(err) { onNotify(err instanceof Error ? err.message : 'Could not load receivables ageing.','error'); }
     finally { setReceivablesLoading(false); }
   }, [activeOrg.id,onNotify]);
@@ -1397,6 +1401,15 @@ export function PaymentsView({ activeOrg, activeRole, onNotify }: PaymentsViewPr
               <p className="text-[10px] text-slate-500 mt-3">As at {formatDate(receivables.asOf)} · Posted invoices only</p>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-3">
                 {(['KES','USD'] as const).map(currency=>{const v=receivables.summary[currency];return <div key={currency} className="border rounded-xl p-3"><div className="text-xs font-semibold text-slate-600">{currency} Outstanding Receivables</div><div className="text-xl font-bold mt-1">{formatCurrency(v.totalCents,currency)}</div><div className="text-[10px] text-slate-500">{v.invoiceCount} open posted invoices</div></div>;})}
+              </div>
+              <div className="bg-white border rounded-xl p-3 mt-3">
+                <div className="text-xs font-semibold text-slate-700">Accounts Receivable · General Ledger control</div>
+                <p className="text-[10px] text-slate-500 mt-1">Posted invoices less posted receipts and credit notes, plus posted refunds, compared with account 1100. KES and USD are kept separate.</p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-3">
+                  {(['KES','USD'] as const).map(currency=>{const v=receivables.control[currency];return <div key={currency} className="border rounded-lg p-3"><div className="text-xs font-semibold">{currency} · AR control check</div><div className="grid grid-cols-3 gap-2 mt-2 text-[10px]"><div><div className="text-slate-500">Subledger</div><div className="font-semibold tabular-nums">{formatCurrency(v.subledgerCents,currency)}</div></div><div><div className="text-slate-500">General ledger</div><div className="font-semibold tabular-nums">{formatCurrency(v.ledgerCents,currency)}</div></div><div><div className="text-slate-500">Difference</div><div className={v.differenceCents===0?'font-semibold text-emerald-700 tabular-nums':'font-semibold text-rose-700 tabular-nums'}>{formatCurrency(v.differenceCents,currency)}</div></div></div></div>;})}
+                </div>
+                {(receivables.control.unpostedInvoiceCount+receivables.control.unpostedReceiptCount+receivables.control.unpostedCreditNoteCount+receivables.control.unpostedRefundCount+receivables.control.currencyMismatchCount+receivables.control.invalidSourceCount)>0&&<p className="mt-3 rounded bg-amber-50 p-3 text-[10px] text-amber-900">Control exceptions: {receivables.control.unpostedInvoiceCount} unposted invoice(s), {receivables.control.unpostedReceiptCount} unposted receipt(s), {receivables.control.unpostedCreditNoteCount} unposted credit note(s), {receivables.control.unpostedRefundCount} unposted refund(s), {receivables.control.currencyMismatchCount} currency mismatch(es), {receivables.control.invalidSourceCount} invalid source record(s).</p>}
+                <p className="text-[10px] text-slate-500 mt-2">A difference can include manual AR journals or other adjustments. Investigate all differences and exceptions before relying on the control balance.</p>
               </div>
               <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2 mt-3">
                 {(['KES','USD'] as const).flatMap(currency=>{const v=receivables.summary[currency];return [{key:currency+' current',label:currency+' Current',amount:v.currentCents,currency},{key:currency+' 1-30',label:currency+' 1–30 days',amount:v.days1to30Cents,currency},{key:currency+' 31-60',label:currency+' 31–60 days',amount:v.days31to60Cents,currency},{key:currency+' 61-90',label:currency+' 61–90 days',amount:v.days61to90Cents,currency},{key:currency+' 90+',label:currency+' 90+ days',amount:v.over90Cents,currency}].map(item=><div key={item.key} className="bg-white border rounded-lg p-2"><div className="text-[10px] text-slate-500">{item.label}</div><div className="text-xs font-semibold mt-1 tabular-nums">{formatCurrency(item.amount,item.currency)}</div></div>;})}
