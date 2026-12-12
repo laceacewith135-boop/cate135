@@ -379,3 +379,12 @@ The existing application has a broad set of agency modules and is being improved
 **Verification still required:** Run the automated suite and PGlite startup migration against both a fresh database and a copy of an existing database. Exercise a bank-transfer refund, card/mobile-money refund, cash refund exclusion, wrong amount/currency, duplicate statement match, unmatch and cross-workspace access. No test pass is claimed until CI completes.
 
 **Accounting limitation retained:** The invoice schema stores one gross amount and currency, but no invoice-line tax breakdown or tax rate. Credit notes therefore cannot safely allocate a credit between revenue and tax payable. The current credit-note journal uses the Service Revenue account for the full credit amount; do not treat that as a tax-compliant credit-note workflow or use it to prepare statutory tax returns. A tax-aware invoice/credit-note model must be designed before adding tax allocation.
+
+
+## Accounts Payable control reconciliation
+
+- Added workspace-scoped `GET /api/payables/control`.
+- Compares posted supplier bill amounts less posted supplier bill payments with the Accounts Payable control account (code 2000), separately for KES and USD.
+- Reports unposted bills/payments, payment currency mismatches, invalid source records, and any control-account difference.
+- The report deliberately does not silently classify manual journals as supplier bills/payments. Manual AP journals and other adjustments can therefore appear as a difference and require review.
+- This is a control reconciliation, not a substitute for supplier statements or a full AP ageing audit. Unposted records are excluded from both sides and disclosed as exceptions.
