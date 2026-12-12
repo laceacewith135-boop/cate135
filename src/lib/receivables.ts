@@ -90,7 +90,7 @@ export function calculateReceivablesControl(input:{
  apply(input.refunds,'refund');
  for(const [invoiceId,net] of netByInvoice){
   const invoice=invoices.get(invoiceId)!;
-  if(!Number.isSafeInteger(net)||net<0){result.invalidSourceCount++;continue;}
+  if(!Number.isSafeInteger(net)){result.invalidSourceCount++;continue;}
   result[invoice.currency as 'KES'|'USD'].subledgerCents+=net-invoice.amountCents;
  }
  for(const line of input.ledgerLines){
