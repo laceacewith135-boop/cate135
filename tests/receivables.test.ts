@@ -66,8 +66,7 @@ test('receivables control reconciles invoices, receipts, credits and refunds sep
  assert.equal(result.USD.differenceCents,0);
 });
 
-test('receivables control flags unposted sources, mismatches and over-credit instead of hiding them',()=>{
- const {calculateReceivablesControl}=requireReceivablesControl();
+test('receivables control flags unposted sources, currency mismatches and invalid credit notes',()=>{
  const result=calculateReceivablesControl({
   invoices:[{id:1,amountCents:1000,currency:'KES',status:'SENT',posted:true},{id:2,amountCents:2000,currency:'USD',status:'SENT',posted:false}],
   receipts:[{invoiceId:1,amountCents:100,currency:'KES',posted:false},{invoiceId:1,amountCents:100,currency:'USD',posted:true}],
@@ -78,7 +77,7 @@ test('receivables control flags unposted sources, mismatches and over-credit ins
  assert.equal(result.unpostedInvoiceCount,1);
  assert.equal(result.unpostedReceiptCount,1);
  assert.equal(result.currencyMismatchCount,1);
- assert.equal(result.invalidSourceCount,0);
+ assert.equal(result.invalidSourceCount,1);
 });
 
 
