@@ -93,3 +93,15 @@ test('receivables control preserves customer credit balances after a paid invoic
  assert.equal(result.KES.ledgerCents,-2000);
  assert.equal(result.KES.differenceCents,0);
 });
+
+
+test('receivables control rejects refunds above actual posted receipts even when a credit note exists',()=>{
+ const result=calculateReceivablesControl({
+  invoices:[{id:9,amountCents:10000,currency:'KES',status:'PAID',posted:true}],
+  receipts:[{invoiceId:9,amountCents:3000,currency:'KES',posted:true}],
+  creditNotes:[{invoiceId:9,amountCents:8000,currency:'KES',posted:true}],
+  refunds:[{invoiceId:9,amountCents:4000,currency:'KES',posted:true}],
+  ledgerLines:[],
+ });
+ assert.equal(result.invalidSourceCount,1);
+});
