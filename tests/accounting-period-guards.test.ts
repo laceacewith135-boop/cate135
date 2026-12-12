@@ -3,6 +3,7 @@ import test from 'node:test';
 import { getPgClient, initDbSchema } from '../src/db/index.ts';
 
 test('PGlite enforces closed-period journal immutability and same-workspace journal lines', async () => {
+  process.env.NODE_ENV = 'test';
   await initDbSchema();
   const client = getPgClient();
   const [org] = (await client.query(
