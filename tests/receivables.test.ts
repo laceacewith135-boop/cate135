@@ -78,5 +78,19 @@ test('receivables control flags unposted sources, mismatches and over-credit ins
  assert.equal(result.unpostedInvoiceCount,1);
  assert.equal(result.unpostedReceiptCount,1);
  assert.equal(result.currencyMismatchCount,1);
- assert.equal(result.invalidSourceCount,1);
+ assert.equal(result.invalidSourceCount,0);
+});
+
+
+test('receivables control preserves customer credit balances after a paid invoice is credited',()=>{
+ const result=calculateReceivablesControl({
+  invoices:[{id:7,amountCents:10000,currency:'KES',status:'PAID',posted:true}],
+  receipts:[{invoiceId:7,amountCents:10000,currency:'KES',posted:true}],
+  creditNotes:[{invoiceId:7,amountCents:2000,currency:'KES',posted:true}],
+  refunds:[],
+  ledgerLines:[{currency:'KES',debitCents:10000,creditCents:0},{currency:'KES',debitCents:0,creditCents:10000},{currency:'KES',debitCents:0,creditCents:2000}],
+ });
+ assert.equal(result.KES.subledgerCents,-2000);
+ assert.equal(result.KES.ledgerCents,-2000);
+ assert.equal(result.KES.differenceCents,0);
 });
