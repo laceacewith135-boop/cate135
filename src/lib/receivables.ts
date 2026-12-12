@@ -36,3 +36,68 @@ export function summarizeReceivables(rows:ReceivableAgingRow[]){
  }
  return summary;
 }
+
+
+export interface ReceivablesControlInvoice { id:number; amountCents:number; currency:string; status:string; posted:boolean }
+export interface ReceivablesControlSource { invoiceId:number; amountCents:number; currency:string; posted:boolean }
+export interface ReceivablesControlLine { currency:string; debitCents:number; creditCents:number }
+
+/** Reconciles posted invoice/receipt/credit-note/refund source records to the AR control account.
+ * Refunds increase AR again because the refund journal debits receivables.
+ */
+export function calculateReceivablesControl(input:{
+ invoices:ReceivablesControlInvoice[];
+ receipts:ReceivablesControlSource[];
+ creditNotes:ReceivablesControlSource[];
+ refunds:ReceivablesControlSource[];
+ ledgerLines:ReceivablesControlLine[];
+}) {
+ const result={
+  KES:{subledgerCents:0,ledgerCents:0,differenceCents:0},
+  USD:{subledgerCents:0,ledgerCents:0,differenceCents:0},
+  unpostedInvoiceCount:0,unpostedReceiptCount:0,unpostedCreditNoteCount:0,unpostedRefundCount:0,
+  currencyMismatchCount:0,invalidSourceCount:0,
+ };
+ const invoices=new Map<number,ReceivablesControlInvoice>();
+ const netByInvoice=new Map<number,number>();
+ for(const invoice of input.invoices){
+  if(!Number.isSafeInteger(invoice.id)||invoice.id<=0||!Number.isSafeInteger(invoice.amountCents)||invoice.amountCents<=0||
+   (invoice.currency!=='KES'&&invoice.currency!=='USD')){result.invalidSourceCount++;continue;}
+  invoices.set(invoice.id,invoice);
+  if(invoice.status==='VOID'||invoice.status==='DRAFT')continue;
+  if(!invoice.posted){result.unpostedInvoiceCount++;continue;}
+  result[invoice.currency].subledgerCents+=invoice.amountCents;
+  netByInvoice.set(invoice.id,invoice.amountCents);
+ }
+ const apply=(sources:ReceivablesControlSource[],kind:'receipt'|'credit'|'refund')=>{
+  for(const source of sources){
+   const invoice=invoices.get(source.invoiceId);
+   if(!invoice||!Number.isSafeInteger(source.amountCents)||source.amountCents<=0){result.invalidSourceCount++;continue;}
+   if(!source.posted){
+    if(kind==='receipt')result.unpostedReceiptCount++;
+    else if(kind==='credit')result.unpostedCreditNoteCount++;
+    else result.unpostedRefundCount++;
+    continue;
+   }
+   if(!invoice.posted||invoice.status==='VOID'||invoice.status==='DRAFT'){result.invalidSourceCount++;continue;}
+   if(source.currency!==invoice.currency){result.currencyMismatchCount++;continue;}
+   const delta=kind==='refund'?source.amountCents:-source.amountCents;
+   netByInvoice.set(invoice.id,(netByInvoice.get(invoice.id)??0)+delta);
+  }
+ };
+ apply(input.receipts,'receipt');
+ apply(input.creditNotes,'credit');
+ apply(input.refunds,'refund');
+ for(const [invoiceId,net] of netByInvoice){
+  const invoice=invoices.get(invoiceId)!;
+  if(!Number.isSafeInteger(net)||net<0){result.invalidSourceCount++;continue;}
+  result[invoice.currency as 'KES'|'USD'].subledgerCents+=net-invoice.amountCents;
+ }
+ for(const line of input.ledgerLines){
+  if(!Number.isSafeInteger(line.debitCents)||!Number.isSafeInteger(line.creditCents)||line.debitCents<0||line.creditCents<0||
+   (line.debitCents>0&&line.creditCents>0)||(line.currency!=='KES'&&line.currency!=='USD')){result.invalidSourceCount++;continue;}
+  result[line.currency].ledgerCents+=line.debitCents-line.creditCents;
+ }
+ for(const currency of ['KES','USD'] as const)result[currency].differenceCents=result[currency].ledgerCents-result[currency].subledgerCents;
+ return result;
+}
