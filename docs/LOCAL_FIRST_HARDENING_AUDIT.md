@@ -399,3 +399,14 @@ The existing application has a broad set of agency modules and is being improved
 **Accounting treatment:** A refund journal debits AR and therefore increases the customer balance again. Legitimate customer credit balances (for example, a credit note issued after full payment) are retained as negative AR balances rather than silently floored at zero. The source calculation validates cumulative receipts and credits against invoice value and refunds against posted credits.
 
 **Verification still required:** Run the receivables unit tests and full CI, then exercise the endpoint against a disposable PGlite workspace containing invoices, receipts, credit notes, refunds and manual AR adjustments. Confirm tenant isolation and verify the control against the trial balance.
+
+
+### P1 — Financial report tenant scope and closed-period journal-line protection
+
+**Files:** `src/routes/accounting.ts`, `src/db/index.ts`, `tests/financial-statements.test.ts`
+
+**Branch changes:** Financial statement and trial-balance joins now explicitly require the journal entry and chart-of-account rows to belong to the active workspace as well as the journal line. Added cash-flow tests for opening cash, operating movements, closing cash reconciliation and independent KES/USD balances. Added a database trigger that blocks insertion, update or deletion of journal lines belonging to a closed accounting period.
+
+**Important limitations:** Cash-flow classification is a direct-method approximation based on account codes/types and the current chart of accounts. It is not a bank-statement cash flow and custom asset/liability accounts may need review in the unclassified/other sections. The period trigger prevents later line edits after closure, but the close/post concurrency boundary still requires runtime testing under simultaneous transactions.
+
+**Verification still required:** Run the financial statement, accounting-period and bank reconciliation tests; run full Linux CI and Windows smoke tests; verify the new trigger on PGlite and PostgreSQL-compatible deployments; test concurrent period-close and journal-post attempts before describing period closure as race-proof.
