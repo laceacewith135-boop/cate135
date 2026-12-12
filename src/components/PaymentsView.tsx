@@ -41,6 +41,7 @@ interface CustomerStatementPayload { customerName:string; generatedAt:string; li
 interface ReceivablesPayload { asOf:string; receivables:ReceivableRow[]; summary:Record<'KES'|'USD',{totalCents:number;currentCents:number;days1to30Cents:number;days31to60Cents:number;days61to90Cents:number;over90Cents:number;noDueDateCents:number;invoiceCount:number}>; unpostedCount:number; unclassifiedCurrencyCount:number; paymentCurrencyMismatchCount:number; unpostedSuccessfulPaymentCount:number; basis:string; }
 interface SupplierRow { id:number; name:string; contactName:string; email:string; phone:string; taxNumber:string; address:string; notes:string; isActive:boolean; }
 interface VendorBillRow { id:number; supplierId:number; supplierName:string; billNumber:string; description:string; expenseCategory:string; amountCents:number; currency:'KES'|'USD'; billDate:string; dueAt:string; status:string; paidCents:number; outstandingCents:number; daysOverdue:number; postedJournalEntryNumber?:string|null; }
+interface PayablesControlPayload { KES:{subledgerCents:number;ledgerCents:number;differenceCents:number}; USD:{subledgerCents:number;ledgerCents:number;differenceCents:number}; unpostedBillCount:number; unpostedPaymentCount:number; currencyMismatchPaymentCount:number; invalidSourceCount:number; }
 interface ExpenseRow {
   id: number; description: string; category: string; amountCents: number;
   currency: 'USD' | 'KES'; expenseDate: string; paymentMethod: string;
@@ -166,7 +167,7 @@ export function PaymentsView({ activeOrg, activeRole, onNotify }: PaymentsViewPr
   const [refundForm, setRefundForm] = useState({number:'',reason:'',amount:'',method:'BANK_TRANSFER' as 'CASH'|'BANK_TRANSFER'|'CARD'|'MOBILE_MONEY',reference:'',date:new Date().toISOString().slice(0,10)});
   const [creditNoteForm, setCreditNoteForm] = useState({ number:'', reason:'', amount:'', date:new Date().toISOString().slice(0,10) });
   const [suppliers, setSuppliers] = useState<SupplierRow[]>([]);
-  const [vendorBills, setVendorBills] = useState<VendorBillRow[]>([]);
+  const [vendorBills, setVendorBills] = useState<VendorBillRow[]>([]);\n  const [payablesControl, setPayablesControl] = useState<PayablesControlPayload | null>(null);
   const [payablesLoading, setPayablesLoading] = useState(false);
   const [supplierFormOpen, setSupplierFormOpen] = useState(false);
   const [billFormOpen, setBillFormOpen] = useState(false);
@@ -472,12 +473,14 @@ export function PaymentsView({ activeOrg, activeRole, onNotify }: PaymentsViewPr
   const loadPayables = useCallback(async () => {
     setPayablesLoading(true);
     try {
-      const [supplierResult, billResult] = await Promise.all([
+      const [supplierResult, billResult, controlResult] = await Promise.all([
         apiRequest<{suppliers:SupplierRow[]}>('/api/payables/suppliers'),
         apiRequest<{bills:VendorBillRow[]}>('/api/payables/bills'),
+        apiRequest<{control:PayablesControlPayload}>('/api/payables/control'),
       ]);
       setSuppliers(supplierResult.suppliers);
       setVendorBills(billResult.bills);
+      setPayablesControl(controlResult.control);
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Could not load accounts payable.', 'error');
     } finally { setPayablesLoading(false); }
@@ -1463,6 +1466,18 @@ export function PaymentsView({ activeOrg, activeRole, onNotify }: PaymentsViewPr
           </div>
           <div className="bg-white border rounded-xl p-4">
             <div><h2 className="text-sm font-semibold">Accounts Payable · Supplier Bills</h2><p className="text-xs text-slate-500 mt-1">Outstanding amounts and overdue age are calculated per currency. Bill payments are recorded separately.</p></div>
+            {payablesControl && <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-3">
+              {(['KES','USD'] as const).map(currency=>{const value=payablesControl[currency];return <div key={currency} className="rounded-lg border p-3">
+                <div className="text-xs font-semibold text-slate-700">{currency} · AP control check</div>
+                <div className="mt-2 grid grid-cols-3 gap-2 text-[11px]">
+                  <div><div className="text-slate-500">Supplier bills</div><div className="font-semibold tabular-nums">{formatCurrency(value.subledgerCents,currency)}</div></div>
+                  <div><div className="text-slate-500">General ledger</div><div className="font-semibold tabular-nums">{formatCurrency(value.ledgerCents,currency)}</div></div>
+                  <div><div className="text-slate-500">Difference</div><div className={value.differenceCents===0?'font-semibold text-emerald-700 tabular-nums':'font-semibold text-rose-700 tabular-nums'}>{formatCurrency(value.differenceCents,currency)}</div></div>
+                </div>
+              </div>;})}
+              {(payablesControl.unpostedBillCount+payablesControl.unpostedPaymentCount+payablesControl.currencyMismatchPaymentCount+payablesControl.invalidSourceCount)>0 && <p className="sm:col-span-2 rounded bg-amber-50 p-3 text-[11px] text-amber-900">Exceptions: {payablesControl.unpostedBillCount} unposted bill(s), {payablesControl.unpostedPaymentCount} unposted payment(s), {payablesControl.currencyMismatchPaymentCount} currency mismatch(es), {payablesControl.invalidSourceCount} invalid source record(s). Review these before relying on the AP control balance.</p>}
+              <p className="sm:col-span-2 text-[10px] text-slate-500">The control compares posted supplier bills and posted bill payments with account 2000, separately by currency. A non-zero difference can include manual AP journals or adjustments; investigate before closing the period.</p>
+            </div>}
             {billFormOpen&&canManage&&<form onSubmit={saveVendorBill} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 border rounded-lg p-3 mt-3">
               <select required value={billForm.supplierId} onChange={e=>setBillForm({...billForm,supplierId:e.target.value})} className="h-9 border rounded px-2 text-xs"><option value="">Select supplier</option>{suppliers.filter(v=>v.isActive).map(v=><option key={v.id} value={v.id}>{v.name}</option>)}</select>
               <input required placeholder="Supplier bill number" value={billForm.billNumber} onChange={e=>setBillForm({...billForm,billNumber:e.target.value})} className="h-9 border rounded px-2 text-xs"/>
