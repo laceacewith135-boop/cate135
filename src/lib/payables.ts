@@ -81,14 +81,14 @@ export function calculatePayablesControl(input: {
       result.invalidSourceCount += 1;
       continue;
     }
+    if (bill.currency !== 'KES' && bill.currency !== 'USD') {
+      result.invalidSourceCount += 1;
+      continue;
+    }
     bills.set(bill.id, bill);
     if (bill.status === 'VOID') continue;
     if (!bill.posted) {
       result.unpostedBillCount += 1;
-      continue;
-    }
-    if (bill.currency !== 'KES' && bill.currency !== 'USD') {
-      result.invalidSourceCount += 1;
       continue;
     }
     result[bill.currency].subledgerCents += bill.amountCents;
@@ -115,6 +115,10 @@ export function calculatePayablesControl(input: {
   }
   for (const [billId, paid] of paidByBill) {
     const bill = bills.get(billId)!;
+    if (paid > bill.amountCents) {
+      result.invalidSourceCount += 1;
+      continue;
+    }
     result[bill.currency as 'KES' | 'USD'].subledgerCents -= paid;
   }
   for (const line of input.ledgerLines) {
