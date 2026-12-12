@@ -1394,8 +1394,16 @@ router.get('/financial-statements', async (req: AuthRequest, res) => {
       creditCents: journalEntryLines.creditCents,
       entryDate: journalEntries.entryDate,
     }).from(journalEntryLines)
-      .innerJoin(journalEntries, eq(journalEntryLines.journalEntryId, journalEntries.id))
-      .innerJoin(chartOfAccounts, eq(journalEntryLines.accountId, chartOfAccounts.id))
+      .innerJoin(journalEntries, and(
+        eq(journalEntryLines.journalEntryId, journalEntries.id),
+        eq(journalEntryLines.organizationId, journalEntries.organizationId),
+        eq(journalEntries.organizationId, req.activeOrg!.id),
+      ))
+      .innerJoin(chartOfAccounts, and(
+        eq(journalEntryLines.accountId, chartOfAccounts.id),
+        eq(journalEntryLines.organizationId, chartOfAccounts.organizationId),
+        eq(chartOfAccounts.organizationId, req.activeOrg!.id),
+      ))
       .where(and(
         eq(journalEntryLines.organizationId, req.activeOrg!.id),
         lte(journalEntries.entryDate, asOf),
