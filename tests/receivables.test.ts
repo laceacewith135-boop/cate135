@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { calculateReceivableAging, summarizeReceivables } from '../src/lib/receivables.ts';
+import { calculateReceivableAging, summarizeReceivables, calculateReceivablesControl } from '../src/lib/receivables.ts';
 
 test('receivable ageing assigns current and overdue buckets accurately',()=>{
  const asOf=new Date('2026-12-11T12:00:00.000Z');
@@ -38,4 +38,45 @@ test('posted credit notes reduce receivables without changing the gross invoice 
  assert.equal(row.paidCents,2500);
  assert.equal(row.creditedCents,1500);
  assert.equal(row.outstandingCents,6000);
+});
+
+
+test('receivables control reconciles invoices, receipts, credits and refunds separately by currency',()=>{
+
+ const result=calculateReceivablesControl({
+  invoices:[
+   {id:1,amountCents:10000,currency:'KES',status:'SENT',posted:true},
+   {id:2,amountCents:5000,currency:'USD',status:'SENT',posted:true},
+  ],
+  receipts:[{invoiceId:1,amountCents:2500,currency:'KES',posted:true}],
+  creditNotes:[{invoiceId:1,amountCents:1000,currency:'KES',posted:true}],
+  refunds:[{invoiceId:1,amountCents:500,currency:'KES',posted:true}],
+  ledgerLines:[
+   {currency:'KES',debitCents:10000,creditCents:0},
+   {currency:'KES',debitCents:0,creditCents:2500},
+   {currency:'KES',debitCents:0,creditCents:1000},
+   {currency:'KES',debitCents:500,creditCents:0},
+   {currency:'USD',debitCents:5000,creditCents:0},
+  ],
+ });
+ assert.equal(result.KES.subledgerCents,7000);
+ assert.equal(result.KES.ledgerCents,7000);
+ assert.equal(result.KES.differenceCents,0);
+ assert.equal(result.USD.subledgerCents,5000);
+ assert.equal(result.USD.differenceCents,0);
+});
+
+test('receivables control flags unposted sources, mismatches and over-credit instead of hiding them',()=>{
+ const {calculateReceivablesControl}=requireReceivablesControl();
+ const result=calculateReceivablesControl({
+  invoices:[{id:1,amountCents:1000,currency:'KES',status:'SENT',posted:true},{id:2,amountCents:2000,currency:'USD',status:'SENT',posted:false}],
+  receipts:[{invoiceId:1,amountCents:100,currency:'KES',posted:false},{invoiceId:1,amountCents:100,currency:'USD',posted:true}],
+  creditNotes:[{invoiceId:1,amountCents:1200,currency:'KES',posted:true}],
+  refunds:[],
+  ledgerLines:[],
+ });
+ assert.equal(result.unpostedInvoiceCount,1);
+ assert.equal(result.unpostedReceiptCount,1);
+ assert.equal(result.currencyMismatchCount,1);
+ assert.equal(result.invalidSourceCount,1);
 });
