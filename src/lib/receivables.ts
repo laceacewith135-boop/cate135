@@ -60,6 +60,9 @@ export function calculateReceivablesControl(input:{
  };
  const invoices=new Map<number,ReceivablesControlInvoice>();
  const netByInvoice=new Map<number,number>();
+ const receiptTotals=new Map<number,number>();
+ const creditTotals=new Map<number,number>();
+ const refundTotals=new Map<number,number>();
  for(const invoice of input.invoices){
   if(!Number.isSafeInteger(invoice.id)||invoice.id<=0||!Number.isSafeInteger(invoice.amountCents)||invoice.amountCents<=0||
    (invoice.currency!=='KES'&&invoice.currency!=='USD')){result.invalidSourceCount++;continue;}
@@ -81,6 +84,11 @@ export function calculateReceivablesControl(input:{
    }
    if(!invoice.posted||invoice.status==='VOID'||invoice.status==='DRAFT'){result.invalidSourceCount++;continue;}
    if(source.currency!==invoice.currency){result.currencyMismatchCount++;continue;}
+   const totals = kind==='receipt' ? receiptTotals : kind==='credit' ? creditTotals : refundTotals;
+   const nextTotal=(totals.get(invoice.id)??0)+source.amountCents;
+   const limit=kind==='refund'?(creditTotals.get(invoice.id)??0):invoice.amountCents;
+   if(!Number.isSafeInteger(nextTotal)||nextTotal>limit){result.invalidSourceCount++;continue;}
+   totals.set(invoice.id,nextTotal);
    const delta=kind==='refund'?source.amountCents:-source.amountCents;
    netByInvoice.set(invoice.id,(netByInvoice.get(invoice.id)??0)+delta);
   }
