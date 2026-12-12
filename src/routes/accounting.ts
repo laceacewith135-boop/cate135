@@ -582,8 +582,16 @@ router.get('/trial-balance', async (req: AuthRequest, res) => {
       debitCents: journalEntryLines.debitCents,
       creditCents: journalEntryLines.creditCents,
     }).from(journalEntryLines)
-      .innerJoin(journalEntries, eq(journalEntryLines.journalEntryId, journalEntries.id))
-      .innerJoin(chartOfAccounts, eq(journalEntryLines.accountId, chartOfAccounts.id))
+      .innerJoin(journalEntries, and(
+        eq(journalEntryLines.journalEntryId, journalEntries.id),
+        eq(journalEntryLines.organizationId, journalEntries.organizationId),
+        eq(journalEntries.organizationId, req.activeOrg!.id),
+      ))
+      .innerJoin(chartOfAccounts, and(
+        eq(journalEntryLines.accountId, chartOfAccounts.id),
+        eq(journalEntryLines.organizationId, chartOfAccounts.organizationId),
+        eq(chartOfAccounts.organizationId, req.activeOrg!.id),
+      ))
       .where(and(...filters));
     const result = calculateTrialBalance(lines as Parameters<typeof calculateTrialBalance>[0]);
     res.json({ asOf: asOf?.toISOString() ?? null, accounts, ...result });
