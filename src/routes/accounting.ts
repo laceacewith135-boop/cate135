@@ -301,7 +301,11 @@ router.get('/journal-entries', async (req: AuthRequest, res) => {
     const lines = entries.length
       ? await db.select({ line: journalEntryLines, account: chartOfAccounts })
           .from(journalEntryLines)
-          .innerJoin(chartOfAccounts, eq(journalEntryLines.accountId, chartOfAccounts.id))
+          .innerJoin(chartOfAccounts, and(
+            eq(journalEntryLines.accountId, chartOfAccounts.id),
+            eq(journalEntryLines.organizationId, chartOfAccounts.organizationId),
+            eq(chartOfAccounts.organizationId, req.activeOrg!.id),
+          ))
           .where(and(
             eq(journalEntryLines.organizationId, req.activeOrg!.id),
             inArray(journalEntryLines.journalEntryId, entries.map((entry) => entry.id)),
@@ -1453,7 +1457,11 @@ router.get('/ledger/:accountId', async (req: AuthRequest, res) => {
     if (asOf) filters.push(lte(journalEntries.entryDate, asOf));
     const rows = await db.select({ line: journalEntryLines, entry: journalEntries })
       .from(journalEntryLines)
-      .innerJoin(journalEntries, eq(journalEntryLines.journalEntryId, journalEntries.id))
+      .innerJoin(journalEntries, and(
+        eq(journalEntryLines.journalEntryId, journalEntries.id),
+        eq(journalEntryLines.organizationId, journalEntries.organizationId),
+        eq(journalEntries.organizationId, req.activeOrg!.id),
+      ))
       .where(and(...filters))
       .orderBy(asc(journalEntries.entryDate), asc(journalEntries.id));
     const runningByCurrency = new Map<string, number>();
