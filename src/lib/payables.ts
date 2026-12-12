@@ -36,3 +36,101 @@ const BILL_EXPENSE_CODES: Record<string,string> = {
 };
 export function getVendorBillExpenseCode(category:string):string { return BILL_EXPENSE_CODES[category] ?? '5900'; }
 export function getVendorBillPaymentAccountCode(method:string):string { return method === 'CASH' ? '1000' : '1010'; }
+
+
+export interface PayablesControlBill {
+  id: number;
+  amountCents: number;
+  currency: string;
+  status: string;
+  posted: boolean;
+}
+export interface PayablesControlPayment {
+  billId: number;
+  amountCents: number;
+  currency: string;
+  posted: boolean;
+}
+export interface PayablesControlLine {
+  currency: string;
+  debitCents: number;
+  creditCents: number;
+}
+
+/** Compares posted supplier-bill balances with the Accounts Payable control account.
+ * Unposted source records are reported separately and never silently included.
+ */
+export function calculatePayablesControl(input: {
+  bills: PayablesControlBill[];
+  payments: PayablesControlPayment[];
+  ledgerLines: PayablesControlLine[];
+}) {
+  const currencies = ['KES', 'USD'] as const;
+  const result = {
+    KES: { subledgerCents: 0, ledgerCents: 0, differenceCents: 0 },
+    USD: { subledgerCents: 0, ledgerCents: 0, differenceCents: 0 },
+    unpostedBillCount: 0,
+    unpostedPaymentCount: 0,
+    currencyMismatchPaymentCount: 0,
+    invalidSourceCount: 0,
+  };
+  const bills = new Map<number, PayablesControlBill>();
+  const paidByBill = new Map<number, number>();
+  for (const bill of input.bills) {
+    if (!Number.isSafeInteger(bill.id) || bill.id <= 0 || !Number.isSafeInteger(bill.amountCents) || bill.amountCents <= 0) {
+      result.invalidSourceCount += 1;
+      continue;
+    }
+    bills.set(bill.id, bill);
+    if (bill.status === 'VOID') continue;
+    if (!bill.posted) {
+      result.unpostedBillCount += 1;
+      continue;
+    }
+    if (bill.currency !== 'KES' && bill.currency !== 'USD') {
+      result.invalidSourceCount += 1;
+      continue;
+    }
+    result[bill.currency].subledgerCents += bill.amountCents;
+  }
+  for (const payment of input.payments) {
+    const bill = bills.get(payment.billId);
+    if (!bill || !Number.isSafeInteger(payment.amountCents) || payment.amountCents <= 0) {
+      result.invalidSourceCount += 1;
+      continue;
+    }
+    if (!payment.posted) {
+      result.unpostedPaymentCount += 1;
+      continue;
+    }
+    if (!bill.posted || bill.status === 'VOID') {
+      result.invalidSourceCount += 1;
+      continue;
+    }
+    if (payment.currency !== bill.currency) {
+      result.currencyMismatchPaymentCount += 1;
+      continue;
+    }
+    paidByBill.set(payment.billId, (paidByBill.get(payment.billId) ?? 0) + payment.amountCents);
+  }
+  for (const [billId, paid] of paidByBill) {
+    const bill = bills.get(billId)!;
+    result[bill.currency as 'KES' | 'USD'].subledgerCents -= paid;
+  }
+  for (const line of input.ledgerLines) {
+    if (!Number.isSafeInteger(line.debitCents) || !Number.isSafeInteger(line.creditCents) ||
+        line.debitCents < 0 || line.creditCents < 0 || (line.debitCents > 0 && line.creditCents > 0)) {
+      result.invalidSourceCount += 1;
+      continue;
+    }
+    if (line.currency !== 'KES' && line.currency !== 'USD') {
+      result.invalidSourceCount += 1;
+      continue;
+    }
+    result[line.currency].ledgerCents += line.creditCents - line.debitCents;
+  }
+  for (const currency of currencies) {
+    result[currency].differenceCents = result[currency].ledgerCents - result[currency].subledgerCents;
+  }
+  return result;
+}
