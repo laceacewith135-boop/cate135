@@ -7,7 +7,7 @@ import { calculateTrialBalance, reverseJournalLines, validateJournalLines } from
 import { buildBalanceSheet, buildCashFlowStatement, buildIncomeStatement, type CashFlowJournalLine, type FinancialStatementLine } from '../lib/financial-statements.ts';
 import { getExpensePostingAccounts } from '../lib/expense-posting.ts';
 import { validateManualReceipt } from '../lib/manual-receipts.ts';
-import { calculateReceivableAging, summarizeReceivables } from '../lib/receivables.ts';
+import { calculateReceivableAging, summarizeReceivables, calculateReceivablesControl } from '../lib/receivables.ts';
 import { validateCreditNote } from '../lib/credit-notes.ts';
 import { validateCustomerRefund } from '../lib/customer-refunds.ts';
 import {
