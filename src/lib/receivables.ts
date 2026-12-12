@@ -86,7 +86,7 @@ export function calculateReceivablesControl(input:{
    if(source.currency!==invoice.currency){result.currencyMismatchCount++;continue;}
    const totals = kind==='receipt' ? receiptTotals : kind==='credit' ? creditTotals : refundTotals;
    const nextTotal=(totals.get(invoice.id)??0)+source.amountCents;
-   const limit=kind==='refund'?(creditTotals.get(invoice.id)??0):invoice.amountCents;
+   const limit=kind==='refund'?Math.min(creditTotals.get(invoice.id)??0,receiptTotals.get(invoice.id)??0):invoice.amountCents;
    if(!Number.isSafeInteger(nextTotal)||nextTotal>limit){result.invalidSourceCount++;continue;}
    totals.set(invoice.id,nextTotal);
    const delta=kind==='refund'?source.amountCents:-source.amountCents;
