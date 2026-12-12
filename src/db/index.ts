@@ -310,6 +310,38 @@ export async function initDbSchema(): Promise<void> {
       CREATE TRIGGER trg_prevent_journal_entry_in_closed_period
         BEFORE INSERT OR UPDATE OF entry_date, organization_id ON journal_entries
         FOR EACH ROW EXECUTE FUNCTION prevent_journal_entry_in_closed_period();
+      CREATE OR REPLACE FUNCTION prevent_journal_line_change_in_closed_period() RETURNS TRIGGER AS $line_period_guard$
+      BEGIN
+        IF TG_OP IN ('UPDATE', 'DELETE') AND EXISTS (
+          SELECT 1 FROM journal_entries e
+          INNER JOIN accounting_periods p ON p.organization_id = e.organization_id
+          WHERE e.id = OLD.journal_entry_id
+            AND e.organization_id = OLD.organization_id
+            AND p.status = 'CLOSED'
+            AND e.entry_date >= p.period_start
+            AND e.entry_date < p.period_end
+        ) THEN
+          RAISE EXCEPTION 'ACCOUNTING_PERIOD_CLOSED';
+        END IF;
+        IF TG_OP IN ('INSERT', 'UPDATE') AND EXISTS (
+          SELECT 1 FROM journal_entries e
+          INNER JOIN accounting_periods p ON p.organization_id = e.organization_id
+          WHERE e.id = NEW.journal_entry_id
+            AND e.organization_id = NEW.organization_id
+            AND p.status = 'CLOSED'
+            AND e.entry_date >= p.period_start
+            AND e.entry_date < p.period_end
+        ) THEN
+          RAISE EXCEPTION 'ACCOUNTING_PERIOD_CLOSED';
+        END IF;
+        IF TG_OP = 'DELETE' THEN RETURN OLD; END IF;
+        RETURN NEW;
+      END;
+      $line_period_guard$ LANGUAGE plpgsql;
+      DROP TRIGGER IF EXISTS trg_prevent_journal_line_change_in_closed_period ON journal_entry_lines;
+      CREATE TRIGGER trg_prevent_journal_line_change_in_closed_period
+        BEFORE INSERT OR UPDATE OR DELETE ON journal_entry_lines
+        FOR EACH ROW EXECUTE FUNCTION prevent_journal_line_change_in_closed_period();
     `);
 
     // Supplier records and accounts-payable bills. Existing records are never inferred or backfilled.
