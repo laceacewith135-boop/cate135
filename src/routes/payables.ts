@@ -128,6 +128,48 @@ router.get('/reconciliation-payments', async (req: AuthRequest, res) => {
   }
 });
 
+
+router.get('/control', async (req: AuthRequest, res) => {
+  try {
+    const organizationId = req.activeOrg!.id;
+    const [bills, payments, billEntries, paymentEntries, payableAccount] = await Promise.all([
+      db.select().from(vendorBills).where(eq(vendorBills.organizationId, organizationId)),
+      db.select().from(vendorBillPayments).where(eq(vendorBillPayments.organizationId, organizationId)),
+      db.select({ sourceId: journalEntries.sourceId }).from(journalEntries).where(and(
+        eq(journalEntries.organizationId, organizationId), eq(journalEntries.sourceType, 'VENDOR_BILL'),
+      )),
+      db.select({ sourceId: journalEntries.sourceId }).from(journalEntries).where(and(
+        eq(journalEntries.organizationId, organizationId), eq(journalEntries.sourceType, 'VENDOR_BILL_PAYMENT'),
+      )),
+      db.select({ id: chartOfAccounts.id }).from(chartOfAccounts).where(and(
+        eq(chartOfAccounts.organizationId, organizationId), eq(chartOfAccounts.code, '2000'),
+      )).limit(1),
+    ]);
+    const postedBillIds = new Set(billEntries.map((entry) => entry.sourceId).filter((id): id is number => id !== null));
+    const postedPaymentIds = new Set(paymentEntries.map((entry) => entry.sourceId).filter((id): id is number => id !== null));
+    const ledgerLines = payableAccount[0]
+      ? await db.select({ currency: journalEntries.currency, debitCents: journalEntryLines.debitCents, creditCents: journalEntryLines.creditCents })
+        .from(journalEntryLines).innerJoin(journalEntries, and(
+          eq(journalEntryLines.journalEntryId, journalEntries.id),
+          eq(journalEntryLines.organizationId, journalEntries.organizationId),
+        )).where(and(
+          eq(journalEntryLines.organizationId, organizationId),
+          eq(journalEntryLines.accountId, payableAccount[0].id),
+          eq(journalEntries.organizationId, organizationId),
+        ))
+      : [];
+    const control = calculatePayablesControl({
+      bills: bills.map((bill) => ({ id: bill.id, amountCents: bill.amountCents, currency: bill.currency, status: bill.status, posted: postedBillIds.has(bill.id) })),
+      payments: payments.map((payment) => ({ billId: payment.billId, amountCents: payment.amountCents, currency: payment.currency, posted: postedPaymentIds.has(payment.id) })),
+      ledgerLines,
+    });
+    res.json({ control, basis: 'posted supplier bills and posted bill payments compared with the Accounts Payable control account; manual journals and other AP adjustments appear as differences' });
+  } catch (error) {
+    console.error('Load accounts payable control reconciliation failed:', error);
+    res.status(500).json({ error: 'Could not reconcile the supplier subledger to the General Ledger.' });
+  }
+});
+
 router.get('/bills', async (req: AuthRequest, res) => {
   try {
     const organizationId = req.activeOrg!.id;
