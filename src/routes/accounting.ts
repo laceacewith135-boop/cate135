@@ -1318,6 +1318,55 @@ router.get('/receivables-aging', async (req: AuthRequest, res) => {
   }
 });
 
+
+router.get('/receivables-control', async (req: AuthRequest, res) => {
+  try {
+    const organizationId = req.activeOrg!.id;
+    const [invoiceRows, payments, notes, refunds, invoiceEntries, paymentEntries, creditEntries, refundEntries, arAccount] = await Promise.all([
+      db.select().from(invoices).where(eq(invoices.organizationId, organizationId)),
+      db.select().from(paymentTransactions).where(and(eq(paymentTransactions.organizationId, organizationId), eq(paymentTransactions.status, 'SUCCESS'))),
+      db.select().from(creditNotes).where(eq(creditNotes.organizationId, organizationId)),
+      db.select().from(customerRefunds).where(eq(customerRefunds.organizationId, organizationId)),
+      db.select({ sourceId: journalEntries.sourceId }).from(journalEntries).where(and(eq(journalEntries.organizationId, organizationId), eq(journalEntries.sourceType, 'INVOICE'))),
+      db.select({ sourceType: journalEntries.sourceType, sourceId: journalEntries.sourceId }).from(journalEntries).where(and(eq(journalEntries.organizationId, organizationId), inArray(journalEntries.sourceType, ['PAYSTACK_PAYMENT', 'MANUAL_RECEIPT']))),
+      db.select({ sourceId: journalEntries.sourceId }).from(journalEntries).where(and(eq(journalEntries.organizationId, organizationId), eq(journalEntries.sourceType, 'CREDIT_NOTE'))),
+      db.select({ sourceId: journalEntries.sourceId }).from(journalEntries).where(and(eq(journalEntries.organizationId, organizationId), eq(journalEntries.sourceType, 'CUSTOMER_REFUND'))),
+      db.select({ id: chartOfAccounts.id }).from(chartOfAccounts).where(and(eq(chartOfAccounts.organizationId, organizationId), eq(chartOfAccounts.code, '1100'))).limit(1),
+    ]);
+    const invoicePosted = new Set(invoiceEntries.map(entry => entry.sourceId).filter((id): id is number => id !== null));
+    const paymentPosted = new Set(paymentEntries.filter(entry => entry.sourceId !== null).map(entry => entry.sourceType + ':' + entry.sourceId));
+    const creditPosted = new Set(creditEntries.map(entry => entry.sourceId).filter((id): id is number => id !== null));
+    const refundPosted = new Set(refundEntries.map(entry => entry.sourceId).filter((id): id is number => id !== null));
+    const ledgerLines = arAccount[0] ? await db.select({
+      currency: journalEntries.currency, debitCents: journalEntryLines.debitCents, creditCents: journalEntryLines.creditCents,
+    }).from(journalEntryLines).innerJoin(journalEntries, and(
+      eq(journalEntryLines.journalEntryId, journalEntries.id),
+      eq(journalEntryLines.organizationId, journalEntries.organizationId),
+    )).where(and(
+      eq(journalEntryLines.organizationId, organizationId),
+      eq(journalEntryLines.accountId, arAccount[0].id),
+      eq(journalEntries.organizationId, organizationId),
+    )) : [];
+    const control = calculateReceivablesControl({
+      invoices: invoiceRows.map(invoice => ({
+        id: invoice.id, amountCents: invoice.amountCents, currency: invoice.currency ?? '',
+        status: invoice.status, posted: invoicePosted.has(invoice.id),
+      })),
+      receipts: payments.filter(payment => payment.invoiceId !== null).map(payment => ({
+        invoiceId: payment.invoiceId!, amountCents: payment.amountCents, currency: payment.currency,
+        posted: paymentPosted.has((payment.provider === 'MANUAL' ? 'MANUAL_RECEIPT' : payment.provider === 'PAYSTACK' ? 'PAYSTACK_PAYMENT' : 'UNKNOWN') + ':' + payment.id),
+      })),
+      creditNotes: notes.map(note => ({ invoiceId: note.invoiceId, amountCents: note.amountCents, currency: note.currency, posted: creditPosted.has(note.id) })),
+      refunds: refunds.map(refund => ({ invoiceId: refund.invoiceId, amountCents: refund.amountCents, currency: refund.currency, posted: refundPosted.has(refund.id) })),
+      ledgerLines,
+    });
+    res.json({ control, basis: 'posted invoices less posted successful receipts and credit notes plus posted customer refunds, compared with account 1100; manual AR journals and other adjustments appear as differences' });
+  } catch (error) {
+    console.error('Load accounts receivable control reconciliation failed:', error);
+    res.status(500).json({ error: 'Could not reconcile customer receivables to the General Ledger.' });
+  }
+});
+
 router.get('/financial-statements', async (req: AuthRequest, res) => {
   const fromValue = typeof req.query.from === 'string' ? req.query.from : '';
   const asOfValue = typeof req.query.asOf === 'string' ? req.query.asOf : '';
